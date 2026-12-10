@@ -199,3 +199,26 @@ class ReaderWidget(QWidget):
         self.play_pause_button.setIcon(self.style().standardIcon(standard_pixmap))
         self.play_pause_button.setToolTip(tooltip)
         self.play_pause_button.setStatusTip(tooltip)
+
+    def refresh_navigation_icons(self) -> None:
+        icons = (
+            (
+                self.previous_file_button,
+                QStyle.StandardPixmap.SP_MediaSkipBackward,
+            ),
+            (
+                self.previous_frame_button,
+                QStyle.StandardPixmap.SP_MediaSeekBackward,
+            ),
+            (
+                self.next_frame_button,
+                QStyle.StandardPixmap.SP_MediaSeekForward,
+            ),
+            (
+                self.next_file_button,
+                QStyle.StandardPixmap.SP_MediaSkipForward,
+            ),
+        )
+
+        for button, icon_type in icons:
+            button.setIcon(self.style().standardIcon(icon_type))

@@ -117,6 +117,9 @@ class MainWindow(QMainWindow):
 
         self._settings = QSettings()
 
+        self._theme_manager = None
+        self._theme_actions = {}
+
         self._indexing_thread: QThread | None = None
         self._indexing_worker: DayIndexingWorker | None = None
         self._progress_dialog: IndexingProgressDialog | None = None
@@ -283,6 +286,27 @@ class MainWindow(QMainWindow):
             "Relations taille / pixels…",
             self._open_size_calibrations,
         )
+
+        configuration_menu.addSeparator()
+
+        appearance_menu = configuration_menu.addMenu("Apparence")
+
+        themes = (
+            ("system", "Système"),
+            ("light", "Clair"),
+            ("dark", "Sombre"),
+        )
+
+        for theme_id, label in themes:
+            action = appearance_menu.addAction(label)
+
+            action.setCheckable(True)
+
+            action.triggered.connect(
+                lambda checked=False, value=theme_id: self._change_theme(value)
+            )
+
+            self._theme_actions[theme_id] = action
 
         configuration_button.setMenu(configuration_menu)
 
@@ -1750,3 +1774,44 @@ class MainWindow(QMainWindow):
         self,
     ) -> None:
         KeyboardShortcutsDialog(self).exec()
+
+    def set_theme_manager(
+        self,
+        theme_manager,
+    ) -> None:
+        self._theme_manager = theme_manager
+
+        current_theme = self._settings.value(
+            "appearance/theme",
+            "system",
+            type=str,
+        )
+
+        self._update_theme_actions(current_theme)
+
+    def _change_theme(
+        self,
+        theme: str,
+    ) -> None:
+        if self._theme_manager is None:
+            return
+
+        self._theme_manager.apply(theme)
+
+        self.reader_widget.refresh_navigation_icons()
+
+        self.reader_widget.set_playing(self._playback.is_playing)
+
+        self._settings.setValue(
+            "appearance/theme",
+            theme,
+        )
+
+        self._update_theme_actions(theme)
+
+    def _update_theme_actions(
+        self,
+        selected_theme: str,
+    ) -> None:
+        for theme_id, action in self._theme_actions.items():
+            action.setChecked(theme_id == selected_theme)
