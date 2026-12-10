@@ -84,6 +84,9 @@ from .dialogs.taxon_configuration_dialog import TaxonConfigurationDialog
 from .dialogs.user_guide_dialog import (
     UserGuideDialog,
 )
+from .playback_keyboard_filter import (
+    PlaybackKeyboardFilter,
+)
 from .widgets.quick_observation_panel import (
     ObservationDraft,
     QuickObservationPanel,
@@ -93,10 +96,6 @@ from .widgets.video_part_panel import VideoPartPanel
 from .workers.day_indexing_worker import DayIndexingWorker
 from .workers.frame_sequence_worker import FrameSequenceWorker
 from .workers.persistent_video_worker import PersistentVideoWorker
-
-from .playback_keyboard_filter import (
-    PlaybackKeyboardFilter,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -215,27 +214,21 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(self.reader_splitter)
 
         self._playback = PlaybackController(self)
-        self._playback_keyboard_filter = (
-            PlaybackKeyboardFilter(
-                main_window=self,
-                toggle_callback=self._playback.toggle,
-                measurement_active_callback=(
-                    lambda: self.reader_widget
-                    .video_widget.measurement_active
-                ),
-                playback_available_callback=(
-                    lambda: (
-                        self.reader_widget
-                        .play_pause_button.isEnabled()
-                        and not self._persistent_waiting_for_frame
-                    )
-                ),
-            )
+        self._playback_keyboard_filter = PlaybackKeyboardFilter(
+            main_window=self,
+            toggle_callback=self._playback.toggle,
+            measurement_active_callback=(
+                lambda: self.reader_widget.video_widget.measurement_active
+            ),
+            playback_available_callback=(
+                lambda: (
+                    self.reader_widget.play_pause_button.isEnabled()
+                    and not self._persistent_waiting_for_frame
+                )
+            ),
         )
 
-        QApplication.instance().installEventFilter(
-            self._playback_keyboard_filter
-        )
+        QApplication.instance().installEventFilter(self._playback_keyboard_filter)
         self._playback.frame_changed.connect(self._playback_frame_changed)
         self._playback.playing_changed.connect(self._playback_state_changed)
         self._playback.speed_changed.connect(self._playback_speed_changed)
@@ -1102,8 +1095,6 @@ class MainWindow(QMainWindow):
                 self._open_next_file()
                 event.accept()
                 return
-
-
 
             # Sélection du taxon par son raccourci.
             text = event.text().strip().upper()

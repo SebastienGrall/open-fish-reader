@@ -28,12 +28,8 @@ class PlaybackKeyboardFilter(QObject):
 
         self._main_window = main_window
         self._toggle_callback = toggle_callback
-        self._measurement_active_callback = (
-            measurement_active_callback
-        )
-        self._playback_available_callback = (
-            playback_available_callback
-        )
+        self._measurement_active_callback = measurement_active_callback
+        self._playback_available_callback = playback_available_callback
 
     def eventFilter(
         self,
@@ -46,10 +42,7 @@ class PlaybackKeyboardFilter(QObject):
         if event.key() != Qt.Key.Key_Space:
             return False
 
-        if (
-            event.modifiers()
-            != Qt.KeyboardModifier.NoModifier
-        ):
+        if event.modifiers() != Qt.KeyboardModifier.NoModifier:
             return False
 
         if event.isAutoRepeat():
@@ -68,10 +61,7 @@ class PlaybackKeyboardFilter(QObject):
         if focused is None:
             return False
 
-        if not (
-            focused is self._main_window
-            or self._main_window.isAncestorOf(focused)
-        ):
+        if not (focused is self._main_window or self._main_window.isAncestorOf(focused)):
             return False
 
         if isinstance(
