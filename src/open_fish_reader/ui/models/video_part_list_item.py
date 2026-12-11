@@ -17,6 +17,36 @@ class VideoPartStatus(StrEnum):
     ERROR = "error"
 
 
+class AnnotationState(StrEnum):
+    """État d'annotation de l'événement parent d'une partie."""
+
+    NONE = "none"
+    IN_PROGRESS = "in_progress"
+    WITH_FISH = "with_fish"
+    WITHOUT_FISH = "without_fish"
+    UNCERTAIN = "uncertain"
+
+    @property
+    def is_completed(self) -> bool:
+        return self in (
+            AnnotationState.WITH_FISH,
+            AnnotationState.WITHOUT_FISH,
+            AnnotationState.UNCERTAIN,
+        )
+
+
+def annotation_state_from(status: str | None, contains_fish: bool | None) -> AnnotationState:
+    if status is None:
+        return AnnotationState.NONE
+    if status != "completed":
+        return AnnotationState.IN_PROGRESS
+    if contains_fish is True:
+        return AnnotationState.WITH_FISH
+    if contains_fish is False:
+        return AnnotationState.WITHOUT_FISH
+    return AnnotationState.UNCERTAIN
+
+
 def parse_video_part_status(
     value: str,
 ) -> VideoPartStatus:
@@ -39,6 +69,7 @@ class VideoPartListItem:
     status: VideoPartStatus = VideoPartStatus.UNREAD
     observation_count: int = 0
     error_message: str | None = None
+    annotation_state: AnnotationState = AnnotationState.NONE
 
     @classmethod
     def from_indexed_part(
@@ -74,4 +105,7 @@ class VideoPartListItem:
             status=status,
             observation_count=(part.observation_count),
             error_message=error_message,
+            annotation_state=annotation_state_from(
+                part.annotation_status, part.annotation_contains_fish
+            ),
         )

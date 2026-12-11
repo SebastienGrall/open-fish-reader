@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QPoint, QRectF, Slot
+from PySide6.QtCore import QObject, QPoint, QRectF, Signal, Slot
 from PySide6.QtGui import QAction, QColor
 from PySide6.QtWidgets import QDialog, QMenu, QMessageBox, QWidget
 
@@ -39,6 +39,9 @@ class AnnotationController(QObject):
     Le contrôleur ne connaît de la fenêtre principale que trois rappels :
     mettre la lecture en pause, afficher un message et l'image courante.
     """
+
+    # Identifiant d'événement, statut (None si non annotée), contient un poisson.
+    event_annotation_changed = Signal(int, object, object)
 
     def __init__(
         self,
@@ -338,18 +341,21 @@ class AnnotationController(QObject):
             fish_presence_uncertain=uncertain,
         )
         labels = {True: "avec poisson", False: "sans poisson", None: "présence incertaine"}
+        self._notify_event_changed()
         self._show_message(f"Séquence terminée : {labels[contains_fish]}.")
 
     def _reopen_event(self) -> None:
         if self._database_path is None or self._current_part is None:
             return
         self._service.reopen_event(self._database_path, self._current_part.event_id)
+        self._notify_event_changed()
         self._show_message("Annotation de la séquence reprise.")
 
     def _set_condition(self, code: str, enabled: bool) -> None:
         if self._database_path is None or self._current_part is None:
             return
         self._service.set_condition(self._database_path, self._current_part.event_id, code, enabled)
+        self._notify_event_changed()
 
     # ------------------------------------------------------------------
     # Surimpression
@@ -362,7 +368,20 @@ class AnnotationController(QObject):
             self._part_objects = self._service.list_objects_for_video_part(
                 self._database_path, self._current_part.id
             )
+            self._notify_event_changed()
         self._refresh_overlays()
+
+    def _notify_event_changed(self) -> None:
+        """Transmet l'état d'annotation de la séquence courante à la liste."""
+        if self._database_path is None or self._current_part is None:
+            return
+        event_id = self._current_part.event_id
+        annotation = self._service.get_event_annotation(self._database_path, event_id)
+        self.event_annotation_changed.emit(
+            event_id,
+            annotation.status if annotation else None,
+            annotation.contains_fish if annotation else None,
+        )
 
     def _refresh_overlays(self) -> None:
         part = self._current_part

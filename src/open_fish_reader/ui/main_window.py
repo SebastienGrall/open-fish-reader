@@ -149,6 +149,7 @@ class MainWindow(QMainWindow):
         self.reader_widget = ReaderWidget()
         self.video_part_panel = VideoPartPanel()
         self.video_part_panel.open_requested.connect(self._open_part_from_panel)
+        self.video_part_panel.filters_changed.connect(self._update_file_navigation)
 
         self.quick_observation_taxon_service = QuickObservationTaxonService()
         self.quick_observation_panel = QuickObservationPanel()
@@ -268,6 +269,9 @@ class MainWindow(QMainWindow):
             video_widget=self.reader_widget.video_widget,
             pause_playback=self._playback.pause,
             show_message=self.statusBar().showMessage,
+        )
+        self._annotation_controller.event_annotation_changed.connect(
+            self.video_part_panel.set_event_annotation
         )
 
         toolbar = QToolBar("Principal", self)
@@ -530,7 +534,16 @@ class MainWindow(QMainWindow):
             )
             return
 
-        self._open_part(0)
+        first_index = self.video_part_panel.first_visible_row()
+        if first_index is None:
+            self.reader_widget.clear_video_information()
+            self.reader_widget.set_navigation_enabled(False, False)
+            self.statusBar().showMessage(
+                f"{state} Aucune séquence ne correspond aux filtres actifs."
+            )
+            return
+
+        self._open_part(first_index)
 
     @Slot(str)
     def _indexing_failed(self, message: str) -> None:
@@ -557,7 +570,8 @@ class MainWindow(QMainWindow):
         self._indexing_worker = None
 
     def _open_previous_file(self) -> None:
-        if self._current_part_index <= 0:
+        previous_index = self.video_part_panel.next_visible_row(self._current_part_index, -1)
+        if previous_index is None:
             return
         if self.reader_widget.video_widget.interaction_active:
             return
@@ -565,10 +579,11 @@ class MainWindow(QMainWindow):
         self._pending_auto_play = self._playback.is_playing
         self._requested_initial_frame = 0
 
-        self._open_part(self._current_part_index - 1)
+        self._open_part(previous_index)
 
     def _open_next_file(self) -> None:
-        if self._current_part_index + 1 >= len(self._video_parts):
+        next_index = self.video_part_panel.next_visible_row(self._current_part_index, 1)
+        if next_index is None:
             return
         if self.reader_widget.video_widget.interaction_active:
             return
@@ -576,7 +591,7 @@ class MainWindow(QMainWindow):
         self._pending_auto_play = self._playback.is_playing
         self._requested_initial_frame = 0
 
-        self._open_part(self._current_part_index + 1)
+        self._open_part(next_index)
 
     def _open_part(self, index: int) -> None:
         if self._frame_thread is not None:
@@ -843,9 +858,11 @@ class MainWindow(QMainWindow):
         self._update_file_navigation()
 
     def _update_file_navigation(self) -> None:
+        # La navigation suit uniquement les séquences visibles avec les filtres.
+        panel = self.video_part_panel
         self.reader_widget.set_navigation_enabled(
-            has_previous_file=self._current_part_index > 0,
-            has_next_file=self._current_part_index + 1 < len(self._video_parts),
+            has_previous_file=panel.next_visible_row(self._current_part_index, -1) is not None,
+            has_next_file=panel.next_visible_row(self._current_part_index, 1) is not None,
         )
 
     @Slot(bool)
@@ -1163,9 +1180,9 @@ class MainWindow(QMainWindow):
         if current_part_index >= 0:
             self.video_part_panel.mark_read(current_part_index)
 
-        next_index = current_part_index + 1
+        next_index = self.video_part_panel.next_visible_row(current_part_index, 1)
 
-        if next_index >= len(self._video_parts):
+        if next_index is None:
             self._pending_auto_play = False
 
             self.reader_widget.play_pause_button.setText("Lecture")
@@ -1174,7 +1191,11 @@ class MainWindow(QMainWindow):
                 has_previous_frame=(self._current_frame_index > 0),
                 has_next_frame=False,
             )
-            self.statusBar().showMessage("Fin de la journée")
+            self.statusBar().showMessage(
+                "Fin des séquences filtrées"
+                if self.video_part_panel.filter_state.is_active
+                else "Fin de la journée"
+            )
             return
 
         self._pending_auto_play = True

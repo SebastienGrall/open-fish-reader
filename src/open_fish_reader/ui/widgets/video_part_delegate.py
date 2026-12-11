@@ -4,7 +4,7 @@ from PySide6.QtCore import QRect, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import QStyle, QStyledItemDelegate
 
-from ..models.video_part_list_item import VideoPartListItem, VideoPartStatus
+from ..models.video_part_list_item import AnnotationState, VideoPartListItem, VideoPartStatus
 from ..models.video_part_list_model import VideoPartRoles
 
 _STATUS_STYLE = {
@@ -15,6 +15,15 @@ _STATUS_STYLE = {
     VideoPartStatus.REVIEW: ("!", QColor("#d97706")),
     VideoPartStatus.ERROR: ("×", QColor("#cf222e")),
 }
+
+# Repère de l'annotation de l'événement, à droite de l'heure.
+_ANNOTATION_STYLE = {
+    AnnotationState.IN_PROGRESS: ("◇", QColor("#d97706")),
+    AnnotationState.WITH_FISH: ("◆", QColor("#238636")),
+    AnnotationState.WITHOUT_FISH: ("◆", QColor("#7b8794")),
+    AnnotationState.UNCERTAIN: ("◆", QColor("#8250df")),
+}
+ANNOTATION_BADGE_WIDTH = 18
 
 
 class VideoPartDelegate(QStyledItemDelegate):
@@ -44,8 +53,9 @@ class VideoPartDelegate(QStyledItemDelegate):
 
         icon_rect = QRect(rect.left(), rect.top(), 28, rect.height())
         time_rect = QRect(icon_rect.right() + 8, rect.top(), 82, rect.height())
+        badge_rect = QRect(time_rect.right() + 4, rect.top(), ANNOTATION_BADGE_WIDTH, rect.height())
         duration_rect = QRect(
-            time_rect.right() + 8, rect.top(), rect.right() - time_rect.right() - 8, rect.height()
+            badge_rect.right() + 4, rect.top(), rect.right() - badge_rect.right() - 4, rect.height()
         )
 
         icon_font = QFont(option.font)
@@ -53,6 +63,11 @@ class VideoPartDelegate(QStyledItemDelegate):
         painter.setFont(icon_font)
         painter.setPen(QPen(status_color))
         painter.drawText(icon_rect, Qt.AlignmentFlag.AlignCenter, icon)
+
+        annotation_style = _ANNOTATION_STYLE.get(item.annotation_state)
+        if annotation_style is not None:
+            painter.setPen(QPen(annotation_style[1]))
+            painter.drawText(badge_rect, Qt.AlignmentFlag.AlignCenter, annotation_style[0])
 
         painter.setFont(option.font)
         painter.setPen(QPen(text_color))

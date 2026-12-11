@@ -4,7 +4,15 @@ from dataclasses import replace
 
 from PySide6.QtCore import QAbstractListModel, QModelIndex, Qt
 
-from .video_part_list_item import VideoPartListItem, VideoPartStatus
+from .video_part_list_item import AnnotationState, VideoPartListItem, VideoPartStatus
+
+ANNOTATION_STATE_LABELS = {
+    AnnotationState.NONE: "non annotée",
+    AnnotationState.IN_PROGRESS: "en cours",
+    AnnotationState.WITH_FISH: "terminée, avec poisson",
+    AnnotationState.WITHOUT_FISH: "terminée, sans poisson",
+    AnnotationState.UNCERTAIN: "terminée, présence incertaine",
+}
 
 
 class VideoPartRoles:
@@ -94,6 +102,15 @@ class VideoPartListModel(QAbstractListModel):
         index = self.index(row, 0)
         self.dataChanged.emit(index, index, [])
 
+    def update_annotation_state(self, event_id: int, state: AnnotationState) -> None:
+        """L'annotation porte sur l'événement : toutes ses parties changent."""
+        for row, item in enumerate(self._items):
+            if item.event_id != event_id or item.annotation_state is state:
+                continue
+            self._items[row] = replace(item, annotation_state=state)
+            index = self.index(row, 0)
+            self.dataChanged.emit(index, index, [])
+
     @staticmethod
     def _tooltip(item: VideoPartListItem) -> str:
         lines = [
@@ -104,6 +121,7 @@ class VideoPartListModel(QAbstractListModel):
             f"Images déclarées : {item.frame_count}",
             f"Statut : {item.status.value}",
             f"Observations : {item.observation_count}",
+            f"Annotation : {ANNOTATION_STATE_LABELS[item.annotation_state]}",
         ]
         if item.error_message:
             lines.append(f"Erreur : {item.error_message}")

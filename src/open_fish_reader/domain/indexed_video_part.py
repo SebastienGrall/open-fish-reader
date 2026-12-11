@@ -22,3 +22,6 @@ class IndexedVideoPart:
     observation_count: int = 0
     error_message: str | None = None
     last_viewed_frame: int | None = None
+    # Annotation de l'événement parent (None : séquence non annotée).
+    annotation_status: str | None = None
+    annotation_contains_fish: bool | None = None

@@ -29,10 +29,13 @@ class VideoPartRepository:
                 video_parts.review_status,
                 video_parts.observation_count,
                 video_parts.error_message,
-                video_parts.last_viewed_frame
+                video_parts.last_viewed_frame,
+                event_annotations.status AS annotation_status,
+                event_annotations.contains_fish AS annotation_contains_fish
             FROM video_parts
             JOIN events ON events.id = video_parts.event_id
             JOIN days ON days.id = events.day_id
+            LEFT JOIN event_annotations ON event_annotations.event_id = events.id
             WHERE days.day_date = ?
             ORDER BY events.event_start_time, video_parts.part_number
             """,
@@ -59,6 +62,14 @@ class VideoPartRepository:
                 ),
                 last_viewed_frame=(
                     int(row["last_viewed_frame"]) if row["last_viewed_frame"] is not None else None
+                ),
+                annotation_status=(
+                    str(row["annotation_status"]) if row["annotation_status"] is not None else None
+                ),
+                annotation_contains_fish=(
+                    bool(row["annotation_contains_fish"])
+                    if row["annotation_contains_fish"] is not None
+                    else None
                 ),
             )
             for row in rows
