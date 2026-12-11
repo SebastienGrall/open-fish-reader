@@ -34,6 +34,21 @@ _GUIDE_HTML = """
   <li>Choisissez ensuite une journée avec <b>Choisir la journée</b>.</li>
 </ol>
 
+<h2>Opérateur, temps et journées traitées</h2>
+<ul>
+  <li>L'opérateur est demandé à la première ouverture d'une journée ; il se change dans
+      <b>Configuration &gt; Opérateur du dépouillement…</b> ou en cliquant sur son nom
+      dans la barre d'état.</li>
+  <li>Le chronomètre (⏱, en bas à droite) donne le temps passé sur la journée. Il démarre
+      à la première lecture et compte pendant la lecture ; en pause, il ne compte que 30 s
+      après la dernière action (clic, touche) : une pause café n'est pas comptée.</li>
+  <li>Le bouton <b>Temps de dépouillement</b> donne le temps par jour, semaine, mois ou
+      année et par opérateur (selon la date des vidéos ou du dépouillement), avec
+      <b>Exporter CSV…</b>.</li>
+  <li>Cochez <b>Journée traitée</b> au-dessus de la vidéo quand la journée est finie.
+      L'état, l'opérateur et le temps passé s'affichent dans le choix des journées.</li>
+</ul>
+
 <h2>2. Naviguer dans les vidéos</h2>
 <ul>
   <li>Utilisez les boutons du bandeau inférieur ou les flèches du clavier.</li>

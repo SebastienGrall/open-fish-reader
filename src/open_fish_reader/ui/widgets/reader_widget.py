@@ -38,6 +38,7 @@ class ReaderWidget(QWidget):
         # Alias conservés pour MainWindow et les tests.
         self.station_label = self.header.station_label
         self.day_label = self.header.day_label
+        self.day_completed_checkbox = self.header.day_completed_checkbox
         self.file_label = self.header.file_label
         self.event_label = self.header.event_label
         self.part_label = self.header.part_label

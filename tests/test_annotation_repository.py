@@ -60,7 +60,7 @@ def test_fresh_database_contains_annotation_schema(connection: sqlite3.Connectio
     version = connection.execute(
         "SELECT database_schema_version FROM database_metadata WHERE id = 1"
     ).fetchone()[0]
-    assert version == DATABASE_SCHEMA_VERSION == 9
+    assert version == DATABASE_SCHEMA_VERSION == 10
 
     repository = AnnotationRepository(connection)
     assert [item.code for item in repository.list_non_fish_classes()] == [

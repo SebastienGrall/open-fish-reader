@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import math
 from datetime import datetime
 from pathlib import Path
 
@@ -8,6 +9,7 @@ from PySide6.QtCore import (
     QSettings,
     Qt,
     QThread,
+    QTimer,
     Slot,
 )
 from PySide6.QtGui import (
@@ -42,6 +44,16 @@ from ..database.connection import open_database
 from ..database.repositories.size_calibration_repository import (
     SizeCalibrationRepository,
 )
+from ..datasets.dataset_aggregator import (
+    DatasetAggregationCancelledError,
+    DatasetAggregationResult,
+    aggregate_datasets,
+)
+from ..datasets.dataset_exporter import (
+    DatasetExportCancelledError,
+    DatasetExporter,
+    DatasetExportResult,
+)
 from ..domain.indexed_video_part import IndexedVideoPart
 from ..services.database_backup_service import (
     DatabaseBackupService,
@@ -60,6 +72,8 @@ from ..services.playback_queue_service import PlaybackQueueService
 from ..services.quick_observation_taxon_service import (
     QuickObservationTaxonService,
 )
+from ..services.review_time_tracker import ReviewTimeTracker, format_duration
+from ..services.review_tracking_service import ReviewTrackingService
 from ..services.station_service import OpenedStation, StationService
 from ..services.video_part_status_service import VideoPartStatusService
 from ..version import APP_NAME, APP_VERSION
@@ -68,6 +82,7 @@ from ..video.frame import DecodedFrame
 from ..video.playback_controller import PlaybackController
 from .controllers.annotation_controller import AnnotationController
 from .dialogs.about_dialog import AboutDialog
+from .dialogs.dataset_dialogs import DatasetAggregationDialog, DatasetExportDialog
 from .dialogs.day_selection_dialog import DaySelectionDialog
 from .dialogs.indexing_progress_dialog import IndexingProgressDialog
 from .dialogs.keyboard_shortcuts_dialog import (
@@ -79,6 +94,7 @@ from .dialogs.media_export_dialog import (
 from .dialogs.passage_list_dialog import (
     PassageListDialog,
 )
+from .dialogs.review_statistics_dialog import ReviewStatisticsDialog
 from .dialogs.size_calibration_dialog import (
     SizeCalibrationDialog,
 )
@@ -87,15 +103,18 @@ from .dialogs.taxon_configuration_dialog import TaxonConfigurationDialog
 from .dialogs.user_guide_dialog import (
     UserGuideDialog,
 )
+from .operator_settings import OperatorSettings
 from .playback_keyboard_filter import (
     PlaybackKeyboardFilter,
 )
+from .user_activity_filter import UserActivityFilter
 from .widgets.quick_observation_panel import (
     ObservationDraft,
     QuickObservationPanel,
 )
 from .widgets.reader_widget import ReaderWidget
 from .widgets.video_part_panel import VideoPartPanel
+from .workers.background_task_worker import BackgroundTaskWorker
 from .workers.day_indexing_worker import DayIndexingWorker
 from .workers.frame_sequence_worker import FrameSequenceWorker
 from .workers.persistent_video_worker import PersistentVideoWorker
@@ -119,6 +138,13 @@ class MainWindow(QMainWindow):
         self._database_information_service = DatabaseInformationService()
 
         self._settings = QSettings()
+        self._operator_settings = OperatorSettings(self._settings)
+        self._review_service = ReviewTrackingService()
+        self._review_tracker = ReviewTimeTracker()
+        self._review_session_id: int | None = None
+        self._review_day_id: int | None = None
+        self._review_baseline_ms = 0
+        self._review_operator: str | None = None
 
         self._theme_manager = None
         self._theme_actions = {}
@@ -128,6 +154,11 @@ class MainWindow(QMainWindow):
         self._progress_dialog: IndexingProgressDialog | None = None
         self._frame_thread: QThread | None = None
         self._frame_worker: FrameSequenceWorker | None = None
+        self._task_thread: QThread | None = None
+        self._task_worker: BackgroundTaskWorker | None = None
+        self._task_dialog: IndexingProgressDialog | None = None
+        self._task_title = ""
+        self._task_on_completed = None
 
         self._persistent_thread: QThread | None = None
         self._persistent_worker: PersistentVideoWorker | None = None
@@ -238,6 +269,10 @@ class MainWindow(QMainWindow):
         )
 
         QApplication.instance().installEventFilter(self._playback_keyboard_filter)
+        self._user_activity_filter = UserActivityFilter(
+            self._review_tracker.register_activity, self
+        )
+        QApplication.instance().installEventFilter(self._user_activity_filter)
         self._playback.frame_changed.connect(self._playback_frame_changed)
         self._playback.playing_changed.connect(self._playback_state_changed)
         self._playback.speed_changed.connect(self._playback_speed_changed)
@@ -287,6 +322,26 @@ class MainWindow(QMainWindow):
             self._open_passage_list,
         )
 
+        toolbar.addAction(
+            "Temps de dépouillement",
+            self._show_review_statistics,
+        )
+
+        dataset_button = QToolButton(self)
+        dataset_button.setText("Jeux de données")
+        dataset_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        dataset_menu = QMenu(dataset_button)
+        dataset_menu.addAction(
+            "Exporter les annotations de la station…",
+            self._export_dataset,
+        )
+        dataset_menu.addAction(
+            "Agréger des jeux de données…",
+            self._aggregate_datasets,
+        )
+        dataset_button.setMenu(dataset_menu)
+        toolbar.addWidget(dataset_button)
+
         configuration_button = QToolButton(self)
         configuration_button.setText("Configuration")
         configuration_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
@@ -306,6 +361,11 @@ class MainWindow(QMainWindow):
         configuration_menu.addAction(
             "Orientation de la station…",
             self._open_station_orientation,
+        )
+
+        configuration_menu.addAction(
+            "Opérateur du dépouillement…",
+            self._change_operator,
         )
 
         configuration_menu.addSeparator()
@@ -378,6 +438,7 @@ class MainWindow(QMainWindow):
             self.close,
         )
 
+        self._create_review_status_widgets()
         self.statusBar().showMessage("Prêt")
 
     def open_station(self) -> None:
@@ -453,6 +514,10 @@ class MainWindow(QMainWindow):
             self._opened_station.day_folders,
             indexed_days,
             self,
+            summaries=self._review_service.list_day_summaries(
+                self._opened_station.database_path,
+                self._opened_station.station_id,
+            ),
         )
         dialog.day_selected.connect(self._start_day_indexing)
         dialog.exec()
@@ -494,6 +559,7 @@ class MainWindow(QMainWindow):
             return
         day_folder = self._current_day_folder
         self.reader_widget.day_label.setText(f"Journée : {day_folder.name}")
+        self._begin_review_session(day_folder.name)
         self._video_parts = self._playback_queue_service.load_day(
             self._opened_station.database_path,
             self._opened_station.station.source_folder,
@@ -868,6 +934,10 @@ class MainWindow(QMainWindow):
     @Slot(bool)
     def _playback_state_changed(self, playing: bool) -> None:
         self.reader_widget.set_playing(playing)
+        self._review_tracker.set_playing(playing)
+        if playing:
+            self._create_review_session_row()
+        self._refresh_review_clock()
         frame_count = self._frame_count()
         self.reader_widget.set_frame_navigation_enabled(
             has_previous_frame=(not playing and self._current_frame_index > 0),
@@ -1056,6 +1126,7 @@ class MainWindow(QMainWindow):
         self._frame_worker = None
 
     def _close_opened_station(self) -> None:
+        self._end_review_session()
         if self._opened_station is not None:
             self._opened_station.connection.close()
             self._opened_station = None
@@ -1083,6 +1154,11 @@ class MainWindow(QMainWindow):
 
             if self._frame_thread is not None:
                 self._stop_frame_worker()
+
+            if self._task_worker is not None:
+                self._task_worker.cancel()
+            if self._task_thread is not None and not self._task_thread.wait(10000):
+                logger.warning("La tâche en arrière-plan ne s'est pas arrêtée sous 10 secondes.")
 
             if self._opened_station is not None:
                 if 0 <= self._current_part_index < len(self._video_parts):
@@ -1560,6 +1636,356 @@ class MainWindow(QMainWindow):
         )
 
         dialog.exec()
+
+    def _export_dataset(self) -> None:
+        if self._opened_station is None:
+            QMessageBox.information(self, "Aucune station", "Ouvrez d'abord une station.")
+            return
+        if self._task_thread is not None:
+            return
+
+        self._playback.pause()
+        database_path = self._opened_station.database_path
+        exporter = DatasetExporter()
+        dialog = DatasetExportDialog(
+            self._opened_station.station.name,
+            exporter.preview(database_path),
+            self,
+        )
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        options = dialog.options()
+
+        def completed(result: DatasetExportResult) -> None:
+            lines = [
+                (
+                    f"{result.sequence_count} séquence(s), {result.object_count} objet(s), "
+                    f"{result.image_count} image(s), {result.video_count} vidéo(s)."
+                ),
+                "",
+                str(result.output_folder),
+            ]
+            if result.warnings:
+                lines += ["", f"{len(result.warnings)} avertissement(s), dont :"]
+                lines += result.warnings[:5]
+            QMessageBox.information(self, "Export terminé", "\n".join(lines))
+
+        self._run_background_task(
+            "Export du jeu de données",
+            lambda progress, cancelled: exporter.export(
+                database_path, options, progress, cancelled
+            ),
+            (DatasetExportCancelledError,),
+            completed,
+        )
+
+    def _aggregate_datasets(self) -> None:
+        if self._task_thread is not None:
+            return
+        self._playback.pause()
+        dialog = DatasetAggregationDialog(self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        sources = dialog.sources()
+        destination = dialog.destination()
+
+        def completed(result: DatasetAggregationResult) -> None:
+            lines = [
+                (
+                    f"{result.source_count} jeu(x) agrégé(s) : {result.sequence_count} séquence(s), "
+                    f"{result.object_count} objet(s)."
+                ),
+                f"Conflits : {result.conflict_count} (voir conflicts.csv).",
+            ]
+            if result.missing_media:
+                lines.append(f"Médias manquants : {len(result.missing_media)}.")
+            lines += ["", str(result.output_folder)]
+            QMessageBox.information(self, "Agrégation terminée", "\n".join(lines))
+
+        self._run_background_task(
+            "Agrégation des jeux de données",
+            lambda progress, cancelled: aggregate_datasets(
+                sources, destination, progress, cancelled
+            ),
+            (DatasetAggregationCancelledError,),
+            completed,
+        )
+
+    def _run_background_task(self, title, task, cancellation_errors, on_completed) -> None:
+        dialog = IndexingProgressDialog(self)
+        dialog.setWindowTitle(title)
+        dialog.status_label.setText("Préparation…")
+        thread = QThread(self)
+        worker = BackgroundTaskWorker(task, cancellation_errors)
+        worker.moveToThread(thread)
+        thread.started.connect(worker.run)
+        # Méthodes de la fenêtre (et non lambdas) : Qt les exécute dans le
+        # thread de l'interface, ce qui permet d'ouvrir des boîtes de dialogue.
+        worker.progress.connect(dialog.update_progress)
+        worker.completed.connect(self._background_task_completed)
+        worker.failed.connect(self._background_task_failed)
+        worker.cancelled.connect(self._background_task_cancelled)
+        worker.finished.connect(thread.quit)
+        worker.finished.connect(worker.deleteLater)
+        thread.finished.connect(self._background_task_finished)
+        dialog.cancel_button.clicked.connect(worker.cancel)
+        self._task_thread = thread
+        self._task_worker = worker
+        self._task_dialog = dialog
+        self._task_title = title
+        self._task_on_completed = on_completed
+        dialog.show()
+        thread.start()
+
+    @Slot(object)
+    def _background_task_completed(self, result: object) -> None:
+        if self._task_dialog is not None:
+            self._task_dialog.close()
+        if self._task_on_completed is not None:
+            self._task_on_completed(result)
+
+    @Slot(str)
+    def _background_task_failed(self, message: str) -> None:
+        if self._task_dialog is not None:
+            self._task_dialog.close()
+        QMessageBox.critical(self, self._task_title, message)
+
+    @Slot()
+    def _background_task_cancelled(self) -> None:
+        self.statusBar().showMessage(f"{self._task_title} : annulé")
+
+    @Slot()
+    def _background_task_finished(self) -> None:
+        if self._task_dialog is not None:
+            self._task_dialog.close()
+            self._task_dialog.deleteLater()
+        if self._task_thread is not None:
+            self._task_thread.deleteLater()
+        self._task_dialog = None
+        self._task_thread = None
+        self._task_worker = None
+        self._task_on_completed = None
+
+    # ------------------------------------------------------------------
+    # Opérateur, temps de dépouillement et journée traitée
+    # ------------------------------------------------------------------
+
+    def _create_review_status_widgets(self) -> None:
+        self._operator_button = QToolButton(self)
+        self._operator_button.setAutoRaise(True)
+        self._operator_button.setToolTip("Cliquer pour changer d'opérateur")
+        self._operator_button.clicked.connect(self._change_operator)
+        self.statusBar().addPermanentWidget(self._operator_button)
+        self._review_clock_label = QLabel(self)
+        self._review_clock_label.setToolTip(
+            "Temps de dépouillement de la journée (ce poste, tous opérateurs).\n"
+            "Il démarre à la première lecture, compte pendant la lecture et, en pause, "
+            f"pendant {self._review_tracker.idle_grace_seconds:.0f} s après la dernière "
+            "action (clic, touche).\n"
+            "Détail par jour, semaine, mois, année : bouton « Temps de dépouillement »."
+        )
+        self.statusBar().addPermanentWidget(self._review_clock_label)
+        self.reader_widget.day_completed_checkbox.clicked.connect(self._day_completed_clicked)
+        self._review_clock_timer = QTimer(self)
+        self._review_clock_timer.setInterval(1000)
+        self._review_clock_timer.timeout.connect(self._refresh_review_clock)
+        self._review_clock_timer.start()
+        self._review_save_timer = QTimer(self)
+        self._review_save_timer.setInterval(30_000)
+        self._review_save_timer.timeout.connect(self._save_review_session)
+        self._review_save_timer.start()
+        self._update_operator_button()
+        self._refresh_review_clock()
+
+    def _update_operator_button(self) -> None:
+        operator = self._operator_settings.operator
+        self._operator_button.setText(f"Opérateur : {operator or 'non défini'}")
+
+    def _ensure_operator(self, reason: str) -> str | None:
+        operator = self._operator_settings.operator
+        if operator:
+            return operator
+        self._playback.pause()
+        operator = self._operator_settings.ask(self, reason)
+        self._update_operator_button()
+        return operator
+
+    @Slot()
+    def _change_operator(self) -> None:
+        self._playback.pause()
+        previous = self._operator_settings.operator
+        operator = self._operator_settings.ask(self)
+        self._update_operator_button()
+        if operator is None or operator == previous:
+            return
+        # La session en cours est close au nom de l'ancien opérateur.
+        if self._review_day_id is not None and self._current_day_folder is not None:
+            self._begin_review_session(self._current_day_folder.name)
+        self.statusBar().showMessage(f"Opérateur : {operator}")
+
+    def _begin_review_session(self, day_date: str) -> None:
+        """Prépare le chrono de la journée ; il démarre à la première lecture."""
+        self._end_review_session()
+        if self._opened_station is None:
+            return
+        database_path = self._opened_station.database_path
+        day_id = self._review_service.day_id_for_date(
+            database_path, self._opened_station.station_id, day_date
+        )
+        self._review_day_id = day_id
+        if day_id is None:
+            self._refresh_day_completed_checkbox()
+            self._refresh_review_clock()
+            return
+        self._review_baseline_ms = self._review_service.day_active_ms(database_path, day_id)
+        self._review_operator = self._ensure_operator(
+            "Le temps de dépouillement est enregistré au nom de l'opérateur."
+        )
+        if self._review_operator:
+            self._review_tracker.start(self._playback.is_playing)
+            self._create_review_session_row()
+        self._refresh_day_completed_checkbox()
+        self._refresh_review_clock()
+
+    def _create_review_session_row(self) -> None:
+        """Crée la session en base dès que le chrono a réellement démarré."""
+        if (
+            self._review_session_id is not None
+            or self._review_day_id is None
+            or self._opened_station is None
+            or not self._review_operator
+            or not self._review_tracker.started
+        ):
+            return
+        try:
+            self._review_session_id = self._review_service.start_session(
+                self._opened_station.database_path, self._review_day_id, self._review_operator
+            )
+        except Exception:
+            logger.exception("Impossible de créer la session de dépouillement")
+
+    @Slot()
+    def _save_review_session(self) -> None:
+        if self._review_session_id is None or self._opened_station is None:
+            return
+        elapsed = self._review_tracker.snapshot()
+        try:
+            self._review_service.save_session(
+                self._opened_station.database_path,
+                self._review_session_id,
+                elapsed.active_ms,
+                elapsed.playing_ms,
+            )
+        except Exception:
+            logger.exception("Impossible d'enregistrer le temps de dépouillement")
+
+    def _end_review_session(self) -> None:
+        session_id = self._review_session_id
+        elapsed = self._review_tracker.stop()
+        self._review_session_id = None
+        self._review_day_id = None
+        self._review_baseline_ms = 0
+        self._review_operator = None
+        if session_id is not None and self._opened_station is not None:
+            try:
+                self._review_service.finish_session(
+                    self._opened_station.database_path,
+                    session_id,
+                    elapsed.active_ms,
+                    elapsed.playing_ms,
+                )
+            except Exception:
+                logger.exception("Impossible de clore la session de dépouillement")
+        self._refresh_day_completed_checkbox()
+        self._refresh_review_clock()
+
+    @Slot()
+    def _refresh_review_clock(self) -> None:
+        label = self._review_clock_label
+        if self._review_day_id is None:
+            label.setText("⏱ -")
+            label.setEnabled(False)
+            return
+        tracker = self._review_tracker
+        if not self._review_operator:
+            state = " (opérateur non défini)"
+        elif not tracker.started:
+            state = " (démarre à la lecture)"
+        elif tracker.playing:
+            state = ""
+        elif tracker.is_counting():
+            state = f" (arrêt dans {math.ceil(tracker.grace_remaining())} s)"
+        else:
+            state = " (pause)"
+        current = tracker.snapshot().active_ms if tracker.started else 0
+        label.setText(f"⏱ {format_duration(self._review_baseline_ms + current)}{state}")
+        label.setEnabled(tracker.is_counting())
+
+    @Slot()
+    def _show_review_statistics(self) -> None:
+        if self._opened_station is None:
+            QMessageBox.information(self, "Aucune station", "Ouvrez d'abord une station.")
+            return
+        self._playback.pause()
+        self._save_review_session()
+        rows = self._review_service.list_session_rows(
+            self._opened_station.database_path, self._opened_station.station_id
+        )
+        ReviewStatisticsDialog(self._opened_station.station.name, rows, self).exec()
+
+    def _refresh_day_completed_checkbox(self) -> None:
+        checkbox = self.reader_widget.day_completed_checkbox
+        review = None
+        if self._review_day_id is not None and self._opened_station is not None:
+            review = self._review_service.get_day_review(
+                self._opened_station.database_path, self._review_day_id
+            )
+        checkbox.setEnabled(self._review_day_id is not None)
+        checkbox.setChecked(review is not None)
+        if review is None:
+            checkbox.setText("Journée traitée")
+            checkbox.setToolTip(
+                "Cochez quand toute la journée est dépouillée : "
+                "l'opérateur et la date sont enregistrés."
+            )
+        else:
+            done_on = review.completed_at.strftime("%d/%m/%Y %H:%M")
+            checkbox.setText(f"Journée traitée ({review.operator})")
+            checkbox.setToolTip(f"Déclarée traitée par {review.operator} le {done_on}")
+
+    @Slot(bool)
+    def _day_completed_clicked(self, checked: bool) -> None:
+        if self._review_day_id is None or self._opened_station is None:
+            self._refresh_day_completed_checkbox()
+            return
+        database_path = self._opened_station.database_path
+        operator = None
+        if checked:
+            operator = self._ensure_operator("Indiquez qui a dépouillé cette journée.")
+            if not operator:
+                self._refresh_day_completed_checkbox()
+                return
+            remaining = self._review_service.unfinished_part_count(
+                database_path, self._review_day_id
+            )
+            if remaining:
+                self._playback.pause()
+                answer = QMessageBox.question(
+                    self,
+                    "Journée traitée",
+                    f"{remaining} partie(s) vidéo ne sont pas encore lues.\n"
+                    "Marquer quand même la journée comme traitée ?",
+                )
+                if answer != QMessageBox.StandardButton.Yes:
+                    self._refresh_day_completed_checkbox()
+                    return
+        self._review_service.set_day_completed(
+            database_path, self._review_day_id, checked, operator
+        )
+        self._refresh_day_completed_checkbox()
+        self.statusBar().showMessage(
+            f"Journée marquée traitée par {operator}." if checked else "Journée remise à traiter."
+        )
 
     def _open_station_orientation(self) -> None:
         if self._opened_station is None:

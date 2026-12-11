@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 
 class CompactVideoHeader(QWidget):
@@ -14,12 +14,19 @@ class CompactVideoHeader(QWidget):
         self.part_label = QLabel("Partie : -")
         self.frame_label = QLabel("Image : -")
         self.timestamp_label = QLabel("Heure : -")
+        self.day_completed_checkbox = QCheckBox("Journée traitée")
+        self.day_completed_checkbox.setEnabled(False)
+        self.day_completed_checkbox.setToolTip(
+            "Cochez quand toute la journée est dépouillée : "
+            "l'opérateur et la date sont enregistrés."
+        )
 
         first_line = QHBoxLayout()
         first_line.setContentsMargins(0, 0, 0, 0)
         first_line.setSpacing(12)
         first_line.addWidget(self.station_label)
         first_line.addWidget(self.day_label)
+        first_line.addWidget(self.day_completed_checkbox)
         first_line.addWidget(self.file_label, stretch=1)
         first_line.addWidget(self.timestamp_label)
 

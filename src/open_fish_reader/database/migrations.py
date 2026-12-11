@@ -15,6 +15,7 @@ from .migration_v6_reference import (
 from .migration_v7 import migrate_to_v7
 from .migration_v8 import migrate_to_v8
 from .migration_v9 import migrate_to_v9
+from .migration_v10 import migrate_to_v10
 
 
 def migrate_database(
@@ -103,6 +104,10 @@ def migrate_database(
     if version < 9:
         migrate_to_v9(connection)
         version = 9
+
+    if version < 10:
+        migrate_to_v10(connection)
+        version = 10
 
     connection.execute(
         """

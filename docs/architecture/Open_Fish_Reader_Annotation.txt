@@ -186,3 +186,41 @@ Contraintes :
    un premier temps.
 6. Indexation des scores par le Reader, revue prioritaire des sequences
    incertaines, reentrainement.
+
+
+10. EXPORT ET AGREGATION DES JEUX DE DONNEES
+======================================================================
+
+Plusieurs postes annotent chacun leur copie de base : les identifiants
+SQLite different d'un poste a l'autre. Les cles d'echange sont donc
+stables : (station_name, source_event_id) pour une sequence, uuid pour
+un objet.
+
+Export (menu Jeux de donnees > Exporter) : dossier
+ofr_dataset_<station>_<poste>_<horodatage>/ ecrit d'abord en .partial
+puis renomme (aucun jeu incomplet en cas d'erreur ou d'annulation).
+
+  manifest.json    format "open-fish-reader-dataset", version 1,
+                   kind "export", export_id, poste, annotateur, comptes
+  sequences.csv    une ligne par sequence annotee (terminee par defaut),
+                   contains_fish, conditions, dates d'annotation
+  video_parts.csv  parties video des sequences, chemin dans videos/
+  objects.csv      un objet = un rectangle : classe (poisson/non
+                   poisson), sens visuel et migratoire, coordonnees en
+                   pixels et normalisees (centre/largeur/hauteur, type
+                   YOLO), chemin de l'image PNG extraite
+  images/          image annotee de chaque rectangle (PTS puis index)
+  videos/          copie des videos (option, utile pour les modeles
+                   temporels et le reentrainement)
+
+CSV UTF-8, separateur virgule, decimales avec un point.
+
+Agregation (menu Jeux de donnees > Agreger, ou en ligne de commande :
+python -m open_fish_reader.datasets.dataset_aggregator DEST SRC...) :
+- un meme export fourni deux fois n'est compte qu'une fois (export_id) ;
+- une sequence identique sur deux postes est fusionnee sans conflit
+  (empreinte hors champs volatils : dates, chemins) ;
+- si deux postes divergent, la version dont annotation_updated_at est la
+  plus recente est gardee et le conflit est trace dans conflicts.csv ;
+- manifest.json de kind "aggregate" liste les jeux sources.
+La conversion COCO/YOLO se fera a partir du jeu agrege.
