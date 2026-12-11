@@ -1,23 +1,55 @@
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
 from itertools import pairwise
 
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QImage, QKeyEvent, QMouseEvent, QPainter, QPen, QPixmap
+from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, Signal
+from PySide6.QtGui import (
+    QColor,
+    QContextMenuEvent,
+    QImage,
+    QKeyEvent,
+    QMouseEvent,
+    QPainter,
+    QPen,
+    QPixmap,
+)
 from PySide6.QtWidgets import QSizePolicy, QWidget
+
+MINIMUM_BOX_SIZE_PIXELS = 4.0
+
+
+@dataclass(frozen=True, slots=True)
+class AnnotationOverlay:
+    """Rectangle annoté affiché en surimpression, en pixels image."""
+
+    object_id: int
+    rect: QRectF
+    color: QColor
+    label: str
 
 
 class VideoWidget(QWidget):
     measurement_changed = Signal(object, float)
     measurement_finished = Signal(object, float)
     measurement_cancelled = Signal()
+    # Position globale du clic, identifiant de l'objet visé ou None.
+    context_menu_requested = Signal(QPoint, object)
+    # Rectangle tracé, en pixels image.
+    box_drawn = Signal(QRectF)
+    box_drawing_cancelled = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._image: QImage | None = None
         self._measurement_active = False
         self._measurement_points: list[QPointF] = []
+        self._box_drawing_active = False
+        self._box_start: QPointF | None = None
+        self._box_end: QPointF | None = None
+        self._annotation_overlays: list[AnnotationOverlay] = []
+        self._annotations_visible = True
         self.setMinimumSize(0, 180)
         self.setStyleSheet("background-color: #111;")
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
@@ -32,6 +64,8 @@ class VideoWidget(QWidget):
 
     def clear(self) -> None:
         self.cancel_measurement()
+        self.cancel_box_drawing()
+        self._annotation_overlays = []
         self._image = None
         self.update()
 
@@ -39,8 +73,67 @@ class VideoWidget(QWidget):
     def measurement_active(self) -> bool:
         return self._measurement_active
 
+    @property
+    def box_drawing_active(self) -> bool:
+        return self._box_drawing_active
+
+    @property
+    def interaction_active(self) -> bool:
+        """Une mesure ou un tracé de rectangle capte la souris et le clavier."""
+        return self._measurement_active or self._box_drawing_active
+
+    # ------------------------------------------------------------------
+    # Annotation
+    # ------------------------------------------------------------------
+
+    @property
+    def annotations_visible(self) -> bool:
+        return self._annotations_visible
+
+    def set_annotations_visible(self, visible: bool) -> None:
+        self._annotations_visible = visible
+        self.update()
+
+    def set_annotation_overlays(self, overlays: list[AnnotationOverlay]) -> None:
+        self._annotation_overlays = list(overlays)
+        self.update()
+
+    def start_box_drawing(self) -> bool:
+        if self._image is None or self._measurement_active:
+            return False
+        self._box_drawing_active = True
+        self._box_start = None
+        self._box_end = None
+        self.setCursor(Qt.CursorShape.CrossCursor)
+        self.setFocus()
+        self.update()
+        return True
+
+    def cancel_box_drawing(self) -> None:
+        was_active = self._box_drawing_active
+        self._box_drawing_active = False
+        self._box_start = None
+        self._box_end = None
+        if was_active:
+            self.unsetCursor()
+            self.update()
+            self.box_drawing_cancelled.emit()
+
+    def overlay_at(self, position: QPointF) -> int | None:
+        """Objet le plus petit contenant la position (coordonnées widget)."""
+        if not self._annotations_visible:
+            return None
+        point = self._widget_to_image(position)
+        if point is None:
+            return None
+        candidates = [item for item in self._annotation_overlays if item.rect.contains(point)]
+        if not candidates:
+            return None
+        smallest = min(candidates, key=lambda item: item.rect.width() * item.rect.height())
+        return smallest.object_id
+
     def start_measurement(self) -> bool:
-        if self._image is None:
+        if self._image is None or self._box_drawing_active:
             return False
         self._measurement_active = True
         self._measurement_points.clear()
@@ -90,10 +183,22 @@ class VideoWidget(QWidget):
             return
         target = self._image_target_rect()
         painter.drawPixmap(target.toRect(), QPixmap.fromImage(self._image))
+        if self._annotations_visible and self._annotation_overlays:
+            self._paint_annotations(painter, target)
+        if self._box_start is not None and self._box_end is not None:
+            self._paint_drawn_box(painter, target)
         if self._measurement_points:
             self._paint_measurement(painter, target)
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
+        if self._box_drawing_active and event.button() == Qt.MouseButton.LeftButton:
+            point = self._widget_to_image(event.position())
+            if point is not None:
+                self._box_start = point
+                self._box_end = point
+                self.update()
+            event.accept()
+            return
         if not self._measurement_active or event.button() != Qt.MouseButton.LeftButton:
             super().mousePressEvent(event)
             return
@@ -106,6 +211,47 @@ class VideoWidget(QWidget):
         self._emit_changed()
         self.update()
 
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        if self._box_drawing_active and self._box_start is not None:
+            self._box_end = self._clamped_widget_to_image(event.position())
+            self.update()
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        if (
+            self._box_drawing_active
+            and event.button() == Qt.MouseButton.LeftButton
+            and self._box_start is not None
+        ):
+            self._box_end = self._clamped_widget_to_image(event.position())
+            rect = QRectF(self._box_start, self._box_end).normalized()
+            if rect.width() < MINIMUM_BOX_SIZE_PIXELS or rect.height() < MINIMUM_BOX_SIZE_PIXELS:
+                # Clic sans glisser : on attend un vrai tracé.
+                self._box_start = None
+                self._box_end = None
+                self.update()
+                event.accept()
+                return
+            self._box_drawing_active = False
+            self._box_start = None
+            self._box_end = None
+            self.unsetCursor()
+            self.update()
+            self.box_drawn.emit(rect)
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+    def contextMenuEvent(self, event: QContextMenuEvent) -> None:
+        if self.interaction_active or self._image is None:
+            event.accept()
+            return
+        object_id = self.overlay_at(QPointF(event.pos()))
+        self.context_menu_requested.emit(event.globalPos(), object_id)
+        event.accept()
+
     def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
         if self._measurement_active and event.button() == Qt.MouseButton.LeftButton:
             # Le premier clic du double-clic a déjà ajouté le point final.
@@ -115,6 +261,10 @@ class VideoWidget(QWidget):
         super().mouseDoubleClickEvent(event)
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
+        if self._box_drawing_active and event.key() == Qt.Key.Key_Escape:
+            self.cancel_box_drawing()
+            event.accept()
+            return
         if self._measurement_active:
             if event.key() in (Qt.Key.Key_Backspace, Qt.Key.Key_Z) and (
                 event.key() == Qt.Key.Key_Backspace
@@ -157,6 +307,53 @@ class VideoWidget(QWidget):
             target.left() + point.x() * target.width() / self._image.width(),
             target.top() + point.y() * target.height() / self._image.height(),
         )
+
+    def _clamped_widget_to_image(self, position: QPointF) -> QPointF:
+        assert self._image is not None
+        target = self._image_target_rect()
+        x = min(max(position.x(), target.left()), target.right())
+        y = min(max(position.y(), target.top()), target.bottom())
+        return QPointF(
+            (x - target.left()) * self._image.width() / target.width(),
+            (y - target.top()) * self._image.height() / target.height(),
+        )
+
+    def _image_rect_to_widget(self, rect: QRectF, target: QRectF) -> QRectF:
+        return QRectF(
+            self._image_to_widget(rect.topLeft(), target),
+            self._image_to_widget(rect.bottomRight(), target),
+        )
+
+    def _paint_annotations(self, painter: QPainter, target: QRectF) -> None:
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        metrics = painter.fontMetrics()
+        for overlay in self._annotation_overlays:
+            rect = self._image_rect_to_widget(overlay.rect, target)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(overlay.color, 2))
+            painter.drawRect(rect)
+            if not overlay.label:
+                continue
+            label_width = metrics.horizontalAdvance(overlay.label) + 8
+            label_height = metrics.height() + 2
+            label_top = rect.top() - label_height
+            if label_top < 0:
+                label_top = rect.top()
+            label_rect = QRectF(rect.left(), label_top, label_width, label_height)
+            painter.fillRect(label_rect, overlay.color)
+            painter.setPen(QColor("#000000"))
+            painter.drawText(label_rect, Qt.AlignmentFlag.AlignCenter, overlay.label)
+
+    def _paint_drawn_box(self, painter: QPainter, target: QRectF) -> None:
+        assert self._box_start is not None and self._box_end is not None
+        rect = self._image_rect_to_widget(
+            QRectF(self._box_start, self._box_end).normalized(), target
+        )
+        pen = QPen(QColor("#ffd60a"), 2)
+        pen.setStyle(Qt.PenStyle.DashLine)
+        painter.setPen(pen)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawRect(rect)
 
     def _paint_measurement(self, painter: QPainter, target: QRectF) -> None:
         widget_points = [self._image_to_widget(point, target) for point in self._measurement_points]

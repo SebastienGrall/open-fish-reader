@@ -35,13 +35,16 @@ def validate_video_part_data(data: dict[str, Any]) -> None:
             "Champs JSON communs manquants : " + ", ".join(missing_common_fields)
         )
 
+    # Le type est vérifié avant la version : un JSON voisin d'un autre type
+    # (par exemple une classification produite par un modèle) doit être
+    # ignoré quelle que soit sa propre version de schéma.
+    if data["record_type"] != "video_part":
+        raise IgnoredJsonRecordError(f"JSON ignoré, record_type={data['record_type']!r}")
+
     if data["schema_version"] != 1:
         raise UnsupportedJsonSchemaError(
             f"Schéma JSON non pris en charge : {data['schema_version']}"
         )
-
-    if data["record_type"] != "video_part":
-        raise IgnoredJsonRecordError(f"JSON ignoré, record_type={data['record_type']!r}")
 
     missing_video_fields = sorted(VIDEO_PART_REQUIRED_FIELDS - data.keys())
 

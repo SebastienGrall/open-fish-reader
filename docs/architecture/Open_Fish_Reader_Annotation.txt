@@ -1,0 +1,188 @@
+OPEN FISH READER
+Module d'annotation pour l'apprentissage automatique
+Version de conception : 1.0
+Date : 11/12/2026
+
+======================================================================
+1. OBJET
+======================================================================
+
+Le module d'annotation constitue une verite terrain destinee a entrainer
+des modeles de reconnaissance :
+- modeles simples (foret aleatoire sur variables calculees) ;
+- reseaux de neurones (classification d'imagettes, detection d'objets).
+
+Objectif prioritaire : distinguer les poissons des autres evenements qui
+declenchent un enregistrement Open Fish Counter (bullage, feuilles,
+branches, debris, reflets), notamment sur les stations a bullage
+permanent, afin de pouvoir abaisser les seuils de detection sans
+multiplier les sequences a depouiller.
+
+======================================================================
+2. PRINCIPE : COMPTAGE ET ANNOTATION SONT SEPARES
+======================================================================
+
+Passage (existant)
+- donnee scientifique de comptage ;
+- une image, eventuellement une polyligne de mesure ;
+- classes : taxons uniquement.
+
+Annotation (nouveau)
+- verite terrain pour l'apprentissage ;
+- un rectangle englobant par objet ;
+- classes : taxons ET objets non-poissons ;
+- exhaustivite exigee (voir 5).
+
+Les deux jeux de tables sont distincts. Un objet annote peut etre relie
+au passage correspondant (passage_id facultatif). La suppression d'un
+passage ne supprime pas l'annotation : le lien est simplement efface.
+
+======================================================================
+3. NIVEAUX D'ANNOTATION
+======================================================================
+
+3.1 Sequence (evenement Open Fish Counter)
+- statut : en cours / terminee ;
+- contient un poisson : oui / non / indetermine ;
+- conditions : bullage, variation de luminosite, turbidite
+  (liste de reference extensible) ;
+- commentaire.
+
+Une sequence n'ayant aucune annotation est "non annotee". Elle n'est
+jamais consideree comme negative par l'apprentissage.
+
+3.2 Objet
+- classe : un taxon OU une classe non-poisson (exactement l'un des deux) ;
+- sens visuel : gauche vers droite / droite vers gauche / aucun ;
+- sens de migration : +1 montaison, -1 devalaison, 0 indetermine ;
+- confiance : certaine / probable / incertaine ;
+- passage lie (facultatif) ;
+- origine : manuelle ou modele (version du modele et score) ;
+- commentaire.
+
+Le sens est saisi pour TOUS les objets, poissons ou non : une feuille
+devale normalement, un objet qui monte est tres probablement un poisson.
+
+3.3 Rectangle
+- partie video, numero d'image et PTS ;
+- x, y, largeur, hauteur en pixels de l'image d'origine ;
+- dimensions de l'image ;
+- origine : manuelle ou modele.
+
+Regle V1 : un seul rectangle par objet, trace sur l'image ou l'objet est
+le plus visible. Le schema autorise plusieurs rectangles par objet afin
+de permettre plus tard un suivi image par image sans migration.
+
+======================================================================
+4. CLASSES NON-POISSONS
+======================================================================
+
+Liste initiale (extensible) :
+- BUL : Bulles ;
+- FEU : Feuilles ;
+- BRA : Branches ;
+- DEB : Debris ;
+- REF : Reflet / ombre ;
+- AUT : Autre objet.
+
+Les classes poissons sont les taxons du catalogue de la station : aucune
+duplication.
+
+======================================================================
+5. REGLES D'ANNOTATION
+======================================================================
+
+1. Sur une image annotee, TOUS les poissons visibles et tous les objets
+   non-poissons distincts sont entoures. Un poisson non entoure sur une
+   image annotee serait appris comme du fond.
+2. Le bullage diffus n'est pas annote objet par objet : c'est une
+   condition de la sequence. Seules les bulles isolees et nettes, ou
+   celles qui expliquent a elles seules le declenchement, sont entourees.
+3. Les images non annotees d'une sequence ne servent pas d'exemples
+   negatifs, sauf si la sequence entiere est marquee "sans poisson".
+4. Les sequences avec bullage et sans poisson sont les exemples
+   difficiles les plus utiles : leur saisie doit etre immediate.
+
+======================================================================
+6. ORIENTATION DE LA STATION
+======================================================================
+
+Le sens de montaison a l'image est enregistre par station, avec une
+periode de validite (camera deplacee ou retournee) :
+- montaison de gauche vers droite ;
+- montaison de droite vers gauche.
+
+Le sens visuel et le sens de migration se deduisent l'un de l'autre a
+partir de l'orientation valide a l'horodatage de l'image. Les deux
+valeurs sont conservees : le sens visuel est une mesure (ce que voit un
+modele), le sens de migration une interpretation.
+
+Cette regle complete la decision 18 du document d'architecture ("le sens
+visuel n'est pas enregistre"), qui reste valable pour les passages.
+
+======================================================================
+7. INTERFACE
+======================================================================
+
+Mode annotation accessible par clic droit sur la video, sans encombrer
+la fenetre principale :
+- clic droit : pause et menu contextuel
+  * Entourer un objet... ;
+  * Sequence sans poisson ;
+  * Conditions de la sequence > Bullage / Luminosite / Turbidite ;
+  * Afficher / masquer les annotations ;
+- trace du rectangle par glisser, puis choix de la classe (taxons actifs,
+  puis non-poissons) et du sens (+, -, 0) ;
+- clic droit sur un rectangle : modifier la classe, le sens, supprimer ;
+- surimpression des rectangles avec la couleur de la classe.
+
+======================================================================
+8. STOCKAGE SQLITE (SCHEMA V9)
+======================================================================
+
+station_orientations
+- station, debut et fin de validite, sens de montaison, commentaire.
+
+annotation_non_fish_classes
+- code, libelle, ordre, actif.
+
+annotation_conditions
+- code, libelle, ordre.
+
+event_annotations
+- evenement (cle primaire), statut, contient un poisson, commentaire.
+
+event_annotation_conditions
+- association evenement / condition.
+
+annotation_objects
+- UUID, evenement, taxon OU classe non-poisson, sens visuel, sens de
+  migration, confiance, passage lie, origine, version du modele, score,
+  commentaire.
+
+annotation_boxes
+- objet, partie video, image, PTS, rectangle en pixels, dimensions de
+  l'image, origine.
+
+Contraintes :
+- exactement une classe par objet ;
+- rectangle de dimensions strictement positives et contenu dans l'image ;
+- rectangle situe sur une partie de l'evenement de son objet ;
+- pas de suppression physique d'un evenement annote (ON DELETE RESTRICT).
+
+======================================================================
+9. CHAINE D'APPRENTISSAGE
+======================================================================
+
+1. Collecte de journees a seuil de detection bas.
+2. Annotation au niveau sequence, puis rectangles sur les poissons.
+3. Export d'un jeu de donnees agrege sur plusieurs bases de stations
+   (manifeste CSV/Parquet, COCO, YOLO), decoupe par station et periode.
+4. Entrainement hors application (dependances lourdes exclues de
+   l'installateur).
+5. Inference sur le PC d'acquisition par un service separe d'Open Fish
+   Counter : il note chaque partie terminee et ecrit un JSON voisin
+   (record_type "classification"), sans jamais supprimer de video dans
+   un premier temps.
+6. Indexation des scores par le Reader, revue prioritaire des sequences
+   incertaines, reentrainement.

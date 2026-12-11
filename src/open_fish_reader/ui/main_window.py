@@ -66,6 +66,7 @@ from ..version import APP_NAME, APP_VERSION
 from ..video.cache_policy import decide_full_cache
 from ..video.frame import DecodedFrame
 from ..video.playback_controller import PlaybackController
+from .controllers.annotation_controller import AnnotationController
 from .dialogs.about_dialog import AboutDialog
 from .dialogs.day_selection_dialog import DaySelectionDialog
 from .dialogs.indexing_progress_dialog import IndexingProgressDialog
@@ -81,6 +82,7 @@ from .dialogs.passage_list_dialog import (
 from .dialogs.size_calibration_dialog import (
     SizeCalibrationDialog,
 )
+from .dialogs.station_orientation_dialog import StationOrientationDialog
 from .dialogs.taxon_configuration_dialog import TaxonConfigurationDialog
 from .dialogs.user_guide_dialog import (
     UserGuideDialog,
@@ -223,7 +225,7 @@ class MainWindow(QMainWindow):
             main_window=self,
             toggle_callback=self._playback.toggle,
             measurement_active_callback=(
-                lambda: self.reader_widget.video_widget.measurement_active
+                lambda: self.reader_widget.video_widget.interaction_active
             ),
             playback_available_callback=(
                 lambda: (
@@ -261,6 +263,13 @@ class MainWindow(QMainWindow):
         self.reader_widget.video_widget.measurement_cancelled.connect(self._measurement_cancelled)
         self._media_export_service = MediaExportService()
 
+        self._annotation_controller = AnnotationController(
+            parent_widget=self,
+            video_widget=self.reader_widget.video_widget,
+            pause_playback=self._playback.pause,
+            show_message=self.statusBar().showMessage,
+        )
+
         toolbar = QToolBar("Principal", self)
         toolbar.setMovable(False)
         self.addToolBar(toolbar)
@@ -288,6 +297,11 @@ class MainWindow(QMainWindow):
         self._size_calibration_action = configuration_menu.addAction(
             "Relations taille / pixels…",
             self._open_size_calibrations,
+        )
+
+        configuration_menu.addAction(
+            "Orientation de la station…",
+            self._open_station_orientation,
         )
 
         configuration_menu.addSeparator()
@@ -396,6 +410,10 @@ class MainWindow(QMainWindow):
             opened_station.station.name,
             opened_station.database_path,
             opened_station.detected_day_count,
+        )
+        self._annotation_controller.set_station(
+            opened_station.database_path,
+            opened_station.station_id,
         )
         self._reload_quick_observation_taxa()
         self._video_parts = []
@@ -541,7 +559,7 @@ class MainWindow(QMainWindow):
     def _open_previous_file(self) -> None:
         if self._current_part_index <= 0:
             return
-        if self.reader_widget.video_widget.measurement_active:
+        if self.reader_widget.video_widget.interaction_active:
             return
 
         self._pending_auto_play = self._playback.is_playing
@@ -552,7 +570,7 @@ class MainWindow(QMainWindow):
     def _open_next_file(self) -> None:
         if self._current_part_index + 1 >= len(self._video_parts):
             return
-        if self.reader_widget.video_widget.measurement_active:
+        if self.reader_widget.video_widget.interaction_active:
             return
 
         self._pending_auto_play = self._playback.is_playing
@@ -566,7 +584,7 @@ class MainWindow(QMainWindow):
         if index < 0 or index >= len(self._video_parts):
             self.reader_widget.export_button.setEnabled(False)
             return
-        if self.reader_widget.video_widget.measurement_active:
+        if self.reader_widget.video_widget.interaction_active:
             return
 
         self.reader_widget.export_button.setEnabled(False)
@@ -588,6 +606,7 @@ class MainWindow(QMainWindow):
         self.video_part_panel.set_current_row(index)
         self.video_part_panel.mark_in_progress(index)
         part = self._video_parts[index]
+        self._annotation_controller.set_current_part(part)
         if self._opened_station is not None:
             self._video_part_status_service.mark_opened(
                 self._opened_station.database_path,
@@ -755,6 +774,7 @@ class MainWindow(QMainWindow):
         frame_count = self._frame_count()
         timestamp = frame.absolute_timestamp.isoformat(timespec="milliseconds")
         self.reader_widget.video_widget.set_image(frame.image)
+        self._annotation_controller.set_current_frame(frame)
         self.reader_widget.frame_label.setText(f"Image : {frame.frame_number + 1}/{frame_count}")
         self.reader_widget.timestamp_label.setText(f"Horodatage : {timestamp}")
         self.reader_widget.set_frame_navigation_enabled(
@@ -778,6 +798,7 @@ class MainWindow(QMainWindow):
         self._displayed_frame = None
 
         self.reader_widget.video_widget.clear()
+        self._annotation_controller.set_current_frame(None)
         self.reader_widget.frame_label.setText("Image : erreur")
         self.reader_widget.timestamp_label.setText("Horodatage : -")
         self.reader_widget.set_frame_navigation_enabled(
@@ -1064,7 +1085,7 @@ class MainWindow(QMainWindow):
         modifiers = event.modifiers()
         key = event.key()
 
-        if self.reader_widget.video_widget.measurement_active:
+        if self.reader_widget.video_widget.interaction_active:
             return
 
         # Les raccourcis de vitesse restent utilisables
@@ -1217,10 +1238,12 @@ class MainWindow(QMainWindow):
     def _reload_quick_observation_taxa(self) -> None:
         if self._opened_station is None:
             self.quick_observation_panel.set_taxa([])
+            self._annotation_controller.set_taxa([])
             return
 
         taxa = self.quick_observation_taxon_service.list_active(self._opened_station.database_path)
         self.quick_observation_panel.set_taxa(taxa)
+        self._annotation_controller.set_taxa(taxa)
 
     @Slot(object)
     def _preview_observation_draft(
@@ -1516,6 +1539,21 @@ class MainWindow(QMainWindow):
         )
 
         dialog.exec()
+
+    def _open_station_orientation(self) -> None:
+        if self._opened_station is None:
+            QMessageBox.information(
+                self,
+                "Aucune station",
+                "Ouvrez d'abord une station.",
+            )
+            return
+
+        StationOrientationDialog(
+            database_path=self._opened_station.database_path,
+            station_id=self._opened_station.station_id,
+            parent=self,
+        ).exec()
 
     def _start_measurement(self) -> None:
         if self._opened_station is None or self._displayed_frame is None:
