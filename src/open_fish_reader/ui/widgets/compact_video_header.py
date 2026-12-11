@@ -41,13 +41,7 @@ class CompactVideoHeader(QWidget):
 
         self.setStyleSheet(
             """
-            CompactVideoHeader {
-                background: palette(alternate-base);
-                color: palette(window-text);
-            }
-
             CompactVideoHeader QLabel {
-                color: palette(window-text);
                 padding: 1px 2px;
             }
             """

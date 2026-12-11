@@ -55,19 +55,28 @@ class ThemeManager:
     ) -> None:
         self._app = app
 
-        self._system_style = app.style().objectName()
+        # Un seul style Qt pendant toute la session.
+        self._app.setStyle("Fusion")
 
-        self._system_palette = QPalette(app.palette())
+        self._light_palette = QPalette(self._app.style().standardPalette())
 
-    def apply(self, theme: str) -> None:
+        self._dark_palette = create_dark_palette()
+
+        # Palette du système conservée pour le
+        # mode Système.
+        self._system_palette = QPalette(self._light_palette)
+
+    def apply(
+        self,
+        theme: str,
+    ) -> None:
         if theme == "dark":
-            self._app.setStyle("Fusion")
-            self._app.setPalette(create_dark_palette())
+            palette = self._dark_palette
 
         elif theme == "light":
-            self._app.setStyle("Fusion")
-            self._app.setPalette(self._app.style().standardPalette())
+            palette = self._light_palette
 
         else:
-            self._app.setStyle(self._system_style)
-            self._app.setPalette(self._system_palette)
+            palette = self._system_palette
+
+        self._app.setPalette(QPalette(palette))

@@ -29,9 +29,11 @@ class VideoPartPanel(QWidget):
         )
 
         title = QLabel("Séquences")
+        title.setObjectName("sequences_title")
         title.setStyleSheet("font-size: 15px; font-weight: 600; padding: 4px;")
         self.summary_label = QLabel("0 fichier")
-        self.summary_label.setStyleSheet("color: palette(mid); padding: 0 4px 4px 4px;")
+        self.summary_label.setStyleSheet("padding: 0 4px 4px 4px;")
+        self.summary_label.setObjectName("summary_label")
 
         self.model = VideoPartListModel(self)
         self.list_view = QListView()

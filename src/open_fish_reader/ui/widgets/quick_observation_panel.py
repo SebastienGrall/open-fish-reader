@@ -69,14 +69,12 @@ class QuickObservationPanel(QWidget):
         self._measurement_method = "not_measured"
 
         title = QLabel("Observation rapide")
+        title.setObjectName("observation_title")
         title.setStyleSheet("font-size: 16px; font-weight: 600;")
 
         self.selection_label = QLabel("Aucune espèce sélectionnée")
         self.selection_label.setWordWrap(True)
-        self.selection_label.setStyleSheet(
-            "font-weight: 600; padding: 7px; "
-            "background: palette(alternate-base); border-radius: 4px;"
-        )
+        self.selection_label.setStyleSheet("font-weight: 600; padding: 7px;")
         self.stage_label = QLabel("Stade : —")
 
         self.count_spin = QSpinBox()

@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
     QFileDialog,
+    QLabel,
     QLineEdit,
     QMainWindow,
     QMenu,
@@ -217,6 +218,7 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(self.reader_splitter)
 
         self._playback = PlaybackController(self)
+
         self._playback_keyboard_filter = PlaybackKeyboardFilter(
             main_window=self,
             toggle_callback=self._playback.toggle,
@@ -229,6 +231,7 @@ class MainWindow(QMainWindow):
                     and not self._persistent_waiting_for_frame
                 )
             ),
+            taxon_shortcut_callback=(self.quick_observation_panel.select_taxon_by_shortcut),
         )
 
         QApplication.instance().installEventFilter(self._playback_keyboard_filter)
@@ -1120,13 +1123,6 @@ class MainWindow(QMainWindow):
                 event.accept()
                 return
 
-            # Sélection du taxon par son raccourci.
-            text = event.text().strip().upper()
-
-            if text and self.quick_observation_panel.select_taxon_by_shortcut(text):
-                event.accept()
-                return
-
         super().keyPressEvent(event)
 
     @Slot()
@@ -1786,7 +1782,7 @@ class MainWindow(QMainWindow):
             "system",
             type=str,
         )
-
+        self._refresh_theme_labels(current_theme)
         self._update_theme_actions(current_theme)
 
     def _change_theme(
@@ -1797,6 +1793,7 @@ class MainWindow(QMainWindow):
             return
 
         self._theme_manager.apply(theme)
+        self._refresh_theme_labels(theme)
 
         self.reader_widget.refresh_navigation_icons()
 
@@ -1815,3 +1812,39 @@ class MainWindow(QMainWindow):
     ) -> None:
         for theme_id, action in self._theme_actions.items():
             action.setChecked(theme_id == selected_theme)
+
+    def _refresh_theme_labels(self, theme: str) -> None:
+        from PySide6.QtGui import QColor, QPalette
+
+        dark = theme == "dark"
+
+        text_color = QColor("#E8EAED" if dark else "#202124")
+
+        labels = [
+            *self.reader_widget.header.findChildren(QLabel),
+            self.quick_observation_panel.findChild(
+                QLabel,
+                "observation_title",
+            ),
+            self.video_part_panel.findChild(
+                QLabel,
+                "sequences_title",
+            ),
+            self.video_part_panel.findChild(
+                QLabel,
+                "summary_label",
+            ),
+        ]
+
+        for label in labels:
+            if label is None:
+                continue
+
+            palette = label.palette()
+            palette.setColor(
+                QPalette.ColorRole.WindowText,
+                text_color,
+            )
+            label.setPalette(palette)
+
+            label.update()
