@@ -1,6 +1,6 @@
 #define MyAppName "Open Fish Reader"
 #ifndef MyAppVersion
-  #define MyAppVersion "0.9.0"
+  #define MyAppVersion "0.10.0"
 #endif
 #ifndef MyAppPublisher
   #define MyAppPublisher "Open Fish Reader"

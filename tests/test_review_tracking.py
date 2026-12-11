@@ -174,6 +174,7 @@ def test_main_window_tracks_session_and_day_completion(
 
     from open_fish_reader.ui.main_window import MainWindow
 
+    previous_organization = qapp.organizationName()
     qapp.setOrganizationName("OFR-test-review-tracking")
     QSettings().clear()
     QSettings().setValue("review/operator", "SG")
@@ -231,6 +232,7 @@ def test_main_window_tracks_session_and_day_completion(
         window._review_save_timer.stop()
         window.deleteLater()
         QSettings().clear()
+        qapp.setOrganizationName(previous_organization)
 
 
 def _row(day: str, operator: str, minutes: int, worked: str | None = None):

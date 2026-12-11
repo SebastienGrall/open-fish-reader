@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "open-fish-reader"
-version = "0.1.0-alpha"
+version = "0.10.0"
 description = "Dépouillement scientifique des vidéos Open Fish Counter"
 readme = "README.md"
 requires-python = ">=3.11,<3.15"

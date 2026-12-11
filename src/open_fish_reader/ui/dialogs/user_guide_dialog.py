@@ -85,6 +85,23 @@ _GUIDE_HTML = """
   <li>L'export CSV reprend la période affichée.</li>
 </ul>
 
+<h2>Annoter les séquences (apprentissage automatique)</h2>
+<ol>
+  <li>Avant la première annotation, indiquez le sens de la station dans
+      <b>Configuration &gt; Orientation de la station…</b> (côté amont de l'image).</li>
+  <li>Faites un <b>clic droit sur la vidéo</b>, puis <b>Entourer un objet…</b> et tracez un
+      rectangle autour de l'objet (Échap pour annuler).</li>
+  <li>Choisissez la classe (taxon ou objet non poisson : bulles, feuilles, branches…) et le
+      sens de déplacement (touches <b>+</b>, <b>−</b>, <b>0</b>, puis Entrée).</li>
+  <li>Sur une image annotée, entourez <b>tous</b> les objets présents.</li>
+  <li>Cochez si besoin les <b>Conditions de la séquence</b> (bullage, luminosité, turbidité).</li>
+  <li>Terminez par <b>Terminer la séquence</b> (avec poisson, sans poisson ou présence
+      incertaine). Le bouton <b>Filtres</b> permet d'afficher les séquences à annoter.</li>
+  <li><b>Jeux de données &gt; Exporter les annotations de la station…</b> produit un dossier
+      à transmettre ; <b>Agréger des jeux de données…</b> fusionne les exports des différents
+      postes.</li>
+</ol>
+
 <h2>6. Exporter des médias</h2>
 <p>Le bouton <b>Exporter…</b> du lecteur permet d'exporter l'image affichée, la séquence vidéo complète, ou les deux. Le dossier racine est mémorisé et les fichiers peuvent être rangés automatiquement par taxon.</p>
 
