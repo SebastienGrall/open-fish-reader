@@ -36,6 +36,7 @@ from PySide6.QtWidgets import (
     QTextEdit,
     QToolBar,
     QToolButton,
+    QWidget,
 )
 
 from ..core.exceptions import OpenFishReaderError
@@ -88,11 +89,13 @@ from ..services.video_part_status_service import VideoPartStatusService
 from ..version import APP_NAME, APP_VERSION
 from ..video.cache_policy import decide_full_cache
 from ..video.frame import DecodedFrame
+from ..video.image_adjustment import ImageAdjustments
 from ..video.playback_controller import PlaybackController
 from .controllers.annotation_controller import AnnotationController
 from .dialogs.about_dialog import AboutDialog
 from .dialogs.dataset_dialogs import DatasetAggregationDialog, DatasetExportDialog
 from .dialogs.day_selection_dialog import DaySelectionDialog
+from .dialogs.image_adjustment_dialog import ImageAdjustmentDialog
 from .dialogs.image_zone_dialogs import ImageZonesDialog
 from .dialogs.indexing_progress_dialog import IndexingProgressDialog
 from .dialogs.keyboard_shortcuts_dialog import (
@@ -124,6 +127,7 @@ from .playback_keyboard_filter import (
     PlaybackKeyboardFilter,
 )
 from .user_activity_filter import UserActivityFilter
+from .widgets.detached_video_window import DetachedVideoWindow, VideoPlaceholder
 from .widgets.quick_observation_panel import (
     ObservationDraft,
     QuickObservationPanel,
@@ -138,6 +142,9 @@ from .workers.persistent_video_worker import PersistentVideoWorker
 logger = logging.getLogger(__name__)
 
 SETTINGS_CROP_TO_REGION = "display/crop_to_region"
+# Réglages d'affichage par station (suffixe : nom du fichier de la base).
+SETTINGS_IMAGE_ADJUSTMENTS = "display/image_adjustments/"
+SETTINGS_VIDEO_DETACHED = "display/video_detached"
 
 
 class MainWindow(QMainWindow):
@@ -163,6 +170,8 @@ class MainWindow(QMainWindow):
         self._replay_dialog: TraceReplayResultsDialog | None = None
         self._image_zone_service = ImageZoneService()
         self._image_zones: list[ImageZone] = []
+        self._image_adjustments = ImageAdjustments()
+        self._image_adjustment_dialog: ImageAdjustmentDialog | None = None
         self._review_tracker = ReviewTimeTracker()
         self._review_session_id: int | None = None
         self._review_day_id: int | None = None
@@ -209,26 +218,14 @@ class MainWindow(QMainWindow):
         self.quick_observation_panel = QuickObservationPanel()
         self.quick_observation_panel.draft_requested.connect(self._create_passage_from_draft)
 
-        self._passage_upstream_shortcut = QShortcut(
-            QKeySequence("+"),
-            self,
-        )
-        self._passage_unknown_shortcut = QShortcut(
-            QKeySequence("0"),
-            self,
-        )
-        self._passage_downstream_shortcut = QShortcut(
-            QKeySequence("-"),
-            self,
-        )
-
-        self._passage_upstream_shortcut.activated.connect(
-            lambda: self._request_passage_direction(1)
-        )
-        self._passage_unknown_shortcut.activated.connect(lambda: self._request_passage_direction(0))
-        self._passage_downstream_shortcut.activated.connect(
-            lambda: self._request_passage_direction(-1)
-        )
+        self._passage_shortcuts = self._create_passage_shortcuts(self)
+        # Lecteur dans sa propre fenêtre (autre écran, portrait) : voir _set_video_detached.
+        self._detached_window: DetachedVideoWindow | None = None
+        self._video_placeholder = VideoPlaceholder()
+        self._video_placeholder.hide()
+        self._video_placeholder.reattach_requested.connect(self._reattach_video)
+        self._video_placeholder.show_window_requested.connect(self._show_detached_window)
+        self._docked_splitter_sizes: list[int] | None = None
 
         self.reader_splitter = QSplitter(Qt.Orientation.Horizontal)
 
@@ -289,6 +286,7 @@ class MainWindow(QMainWindow):
                 )
             ),
             taxon_shortcut_callback=(self.quick_observation_panel.select_taxon_by_shortcut),
+            extra_windows_callback=self._detached_windows,
         )
 
         QApplication.instance().installEventFilter(self._playback_keyboard_filter)
@@ -298,6 +296,7 @@ class MainWindow(QMainWindow):
         QApplication.instance().installEventFilter(self._user_activity_filter)
         self._playback.frame_changed.connect(self._playback_frame_changed)
         self._playback.playing_changed.connect(self._playback_state_changed)
+        self.reader_widget.video_widget.zoom_changed.connect(self._video_zoom_changed)
         self._playback.speed_changed.connect(self._playback_speed_changed)
         self._playback.sequence_finished.connect(self._playback_sequence_finished)
         self._passage_dialog: PassageListDialog | None = None
@@ -418,6 +417,18 @@ class MainWindow(QMainWindow):
             str(self._settings.value(SETTINGS_CROP_TO_REGION, "true")).lower() == "true"
         )
         self._crop_action.toggled.connect(self._crop_toggled)
+
+        configuration_menu.addAction(
+            "Réglages de l'image (luminosité, gamma)…",
+            self._open_image_adjustments,
+        )
+
+        self._detach_action = configuration_menu.addAction("Vidéo dans une fenêtre séparée")
+        self._detach_action.setCheckable(True)
+        self._detach_action.toggled.connect(self._set_video_detached)
+        if str(self._settings.value(SETTINGS_VIDEO_DETACHED, "false")).lower() == "true":
+            # Après l'affichage de la fenêtre principale.
+            QTimer.singleShot(0, lambda: self._detach_action.setChecked(True))
 
         configuration_menu.addAction(
             "Opérateur du dépouillement…",
@@ -542,6 +553,7 @@ class MainWindow(QMainWindow):
         self._current_part_index = -1
         self._current_day_folder = None
         self._reload_image_zones()
+        self._load_image_adjustments()
         self.reader_widget.export_button.setEnabled(False)
         self.reader_widget.station_label.setText(f"Station : {opened_station.station.name}")
         self.reader_widget.day_label.setText("Journée : -")
@@ -749,6 +761,7 @@ class MainWindow(QMainWindow):
         part = self._video_parts[index]
         self._annotation_controller.set_current_part(part)
         self._apply_view_region()
+        self.reader_widget.video_widget.reset_zoom()
         if self._opened_station is not None:
             self._video_part_status_service.mark_opened(
                 self._opened_station.database_path,
@@ -916,6 +929,7 @@ class MainWindow(QMainWindow):
         frame_count = self._frame_count()
         timestamp = frame.absolute_timestamp.isoformat(timespec="milliseconds")
         self.reader_widget.video_widget.set_image(frame.image)
+        self._sync_image_adjustment_dialog(frame)
         self._annotation_controller.set_current_frame(frame)
         self.reader_widget.frame_label.setText(f"Image : {frame.frame_number + 1}/{frame_count}")
         self.reader_widget.timestamp_label.setText(f"Horodatage : {timestamp}")
@@ -995,6 +1009,8 @@ class MainWindow(QMainWindow):
     @Slot(bool)
     def _playback_state_changed(self, playing: bool) -> None:
         self.reader_widget.set_playing(playing)
+        # Zoom à la molette seulement à l'arrêt ; la lecture repart sur l'image entière.
+        self.reader_widget.video_widget.set_zoom_enabled(not playing)
         self._review_tracker.set_playing(playing)
         if playing:
             self._create_review_session_row()
@@ -1006,6 +1022,16 @@ class MainWindow(QMainWindow):
         )
         if self._persistent_worker is not None:
             self._persistent_worker.set_playing(playing)
+
+    @Slot(float)
+    def _video_zoom_changed(self, zoom: float) -> None:
+        if zoom > 1.0:
+            self.statusBar().showMessage(
+                f"Zoom ×{zoom:.1f} : glisser pour se déplacer, double-clic pour l'image entière.",
+                4000,
+            )
+        else:
+            self.statusBar().showMessage("Zoom : image entière.", 2000)
 
     @Slot(float)
     def _playback_speed_changed(self, speed: float) -> None:
@@ -1197,6 +1223,10 @@ class MainWindow(QMainWindow):
         event: QCloseEvent,
     ) -> None:
         logger.info("Fermeture de la fenêtre principale")
+        if self._detached_window is not None:
+            if self.video_detached:
+                self._detached_window.save_geometry()
+            self._detached_window.hide()
 
         try:
             self._playback.pause()
@@ -1236,11 +1266,18 @@ class MainWindow(QMainWindow):
         self,
         event: QKeyEvent,
     ) -> None:
+        if self._handle_reader_key(event, self.focusWidget()):
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def _handle_reader_key(self, event: QKeyEvent, focused_widget: QWidget | None) -> bool:
+        """Vitesse et navigation au clavier ; aussi depuis la fenêtre vidéo détachée."""
         modifiers = event.modifiers()
         key = event.key()
 
         if self.reader_widget.video_widget.interaction_active:
-            return
+            return True
 
         # Les raccourcis de vitesse restent utilisables
         # même si le focus est dans un champ du panneau.
@@ -1249,56 +1286,31 @@ class MainWindow(QMainWindow):
             Qt.Key.Key_Equal,
         ):
             self._playback.increase_speed()
-            event.accept()
-            return
+            return True
 
         if modifiers & Qt.KeyboardModifier.ControlModifier and key == Qt.Key.Key_Minus:
             self._playback.decrease_speed()
-            event.accept()
-            return
-
-        focused_widget = self.focusWidget()
-
-        editing_field = isinstance(
-            focused_widget,
-            (
-                QLineEdit,
-                QTextEdit,
-                QSpinBox,
-                QComboBox,
-            ),
-        )
+            return True
 
         # Dans un champ de saisie, Qt conserve les
         # lettres, chiffres, signes, flèches et espace.
-        if editing_field:
-            super().keyPressEvent(event)
-            return
+        if isinstance(focused_widget, (QLineEdit, QTextEdit, QSpinBox, QComboBox)):
+            return False
 
         # Navigation vidéo uniquement sans Ctrl,
         # Maj ou Alt.
         if modifiers == Qt.KeyboardModifier.NoModifier:
-            if key == Qt.Key.Key_Left:
-                self._show_previous_frame()
-                event.accept()
-                return
-
-            if key == Qt.Key.Key_Right:
-                self._show_next_frame()
-                event.accept()
-                return
-
-            if key == Qt.Key.Key_Up:
-                self._open_previous_file()
-                event.accept()
-                return
-
-            if key == Qt.Key.Key_Down:
-                self._open_next_file()
-                event.accept()
-                return
-
-        super().keyPressEvent(event)
+            actions = {
+                Qt.Key.Key_Left: self._show_previous_frame,
+                Qt.Key.Key_Right: self._show_next_frame,
+                Qt.Key.Key_Up: self._open_previous_file,
+                Qt.Key.Key_Down: self._open_next_file,
+            }
+            action = actions.get(key)
+            if action is not None:
+                action()
+                return True
+        return False
 
     @Slot()
     def _playback_sequence_finished(
@@ -1844,9 +1856,9 @@ class MainWindow(QMainWindow):
                 )
             except Exception:
                 logger.exception("Lecture des zones de l'image impossible")
-        self._apply_view_region()
+        self._apply_view_region(announce=True)
 
-    def _apply_view_region(self) -> None:
+    def _apply_view_region(self, announce: bool = False) -> None:
         video_widget = self.reader_widget.video_widget
         part = self._current_indexed_part()
         if part is None or not self._crop_action.isChecked():
@@ -1855,6 +1867,12 @@ class MainWindow(QMainWindow):
         region, _exclusions = zones_at(self._image_zones, part.video_start_time)
         if region is None:
             video_widget.set_view_region(None)
+            if announce and any(zone.kind == REGION_OF_INTEREST for zone in self._image_zones):
+                self.statusBar().showMessage(
+                    f"Aucune zone utile en vigueur le {part.video_start_time:%d/%m/%Y} : "
+                    "image entière affichée.",
+                    8000,
+                )
             return
         video_widget.set_view_region(QRectF(*region.scaled_to(part.frame_width, part.frame_height)))
 
@@ -1862,6 +1880,130 @@ class MainWindow(QMainWindow):
     def _crop_toggled(self, checked: bool) -> None:
         self._settings.setValue(SETTINGS_CROP_TO_REGION, "true" if checked else "false")
         self._apply_view_region()
+
+    # ------------------------------------------------------------------
+    # Vidéo dans une fenêtre séparée
+    # ------------------------------------------------------------------
+
+    def _create_passage_shortcuts(self, parent: QWidget) -> list[QShortcut]:
+        """Raccourcis + / 0 / - d'une fenêtre (principale ou vidéo détachée)."""
+        shortcuts = []
+        for key, direction in (("+", 1), ("0", 0), ("-", -1)):
+            shortcut = QShortcut(QKeySequence(key), parent)
+            shortcut.activated.connect(
+                lambda value=direction: self._request_passage_direction(value)
+            )
+            shortcuts.append(shortcut)
+        return shortcuts
+
+    def _detached_windows(self) -> list[QWidget]:
+        window = self._detached_window
+        return [window] if window is not None and window.content is not None else []
+
+    @property
+    def video_detached(self) -> bool:
+        return bool(self._detached_windows())
+
+    def _ensure_detached_window(self) -> DetachedVideoWindow:
+        if self._detached_window is None:
+            window = DetachedVideoWindow(
+                self._handle_reader_key, self._settings, f"Vidéo — {APP_NAME}", parent=self
+            )
+            window.close_requested.connect(self._reattach_video)
+            self._create_passage_shortcuts(window)
+            self._detached_window = window
+        return self._detached_window
+
+    @Slot(bool)
+    def _set_video_detached(self, detached: bool) -> None:
+        if detached == self.video_detached:
+            return
+        splitter = self.reader_splitter
+        if detached:
+            window = self._ensure_detached_window()
+            self._docked_splitter_sizes = splitter.sizes()
+            splitter.replaceWidget(splitter.indexOf(self.reader_widget), self._video_placeholder)
+            self._video_placeholder.show()
+            window.attach(self.reader_widget)
+            window.show_restored()
+            self.reader_widget.video_widget.setFocus()
+        else:
+            window = self._detached_window
+            assert window is not None
+            window.save_geometry()
+            window.take_content()
+            window.hide()
+            splitter.replaceWidget(splitter.indexOf(self._video_placeholder), self.reader_widget)
+            self.reader_widget.show()
+            self._video_placeholder.hide()
+            if self._docked_splitter_sizes:
+                splitter.setSizes(self._docked_splitter_sizes)
+            self.activateWindow()
+        self._settings.setValue(SETTINGS_VIDEO_DETACHED, "true" if detached else "false")
+        if self._detach_action.isChecked() != detached:
+            self._detach_action.blockSignals(True)
+            self._detach_action.setChecked(detached)
+            self._detach_action.blockSignals(False)
+
+    @Slot()
+    def _reattach_video(self) -> None:
+        self._set_video_detached(False)
+
+    @Slot()
+    def _show_detached_window(self) -> None:
+        if self._detached_window is not None and self.video_detached:
+            self._detached_window.show_restored()
+
+    # ------------------------------------------------------------------
+    # Réglages d'affichage : luminosité, contraste, gamma (global et zone)
+    # ------------------------------------------------------------------
+
+    def _image_adjustments_key(self) -> str | None:
+        if self._opened_station is None:
+            return None
+        return f"{SETTINGS_IMAGE_ADJUSTMENTS}{Path(self._opened_station.database_path).stem}"
+
+    def _load_image_adjustments(self) -> None:
+        key = self._image_adjustments_key()
+        text = self._settings.value(key) if key else None
+        self._image_adjustments = ImageAdjustments.from_json(
+            text if isinstance(text, str) else None
+        )
+        self.reader_widget.video_widget.set_image_adjustments(self._image_adjustments)
+        if self._image_adjustment_dialog is not None:
+            self._image_adjustment_dialog.close()
+            self._image_adjustment_dialog.deleteLater()
+            self._image_adjustment_dialog = None
+
+    @Slot(object)
+    def _image_adjustments_changed(self, adjustments: ImageAdjustments) -> None:
+        self._image_adjustments = adjustments
+        self.reader_widget.video_widget.set_image_adjustments(adjustments)
+        key = self._image_adjustments_key()
+        if key:
+            self._settings.setValue(key, adjustments.to_json())
+
+    def _open_image_adjustments(self) -> None:
+        if self._image_adjustment_dialog is None:
+            frame = self._displayed_frame
+            dialog = ImageAdjustmentDialog(
+                self._image_adjustments,
+                frame.image if frame is not None else None,
+                self.reader_widget.video_widget.view_region,
+                parent=self,
+            )
+            dialog.adjustments_changed.connect(self._image_adjustments_changed)
+            self._image_adjustment_dialog = dialog
+        self._image_adjustment_dialog.show()
+        self._image_adjustment_dialog.raise_()
+        self._image_adjustment_dialog.activateWindow()
+
+    def _sync_image_adjustment_dialog(self, frame: DecodedFrame) -> None:
+        dialog = self._image_adjustment_dialog
+        if dialog is None or not dialog.isVisible():
+            return
+        dialog.set_view_region(self.reader_widget.video_widget.view_region)
+        dialog.set_image(frame.image)
 
     def _open_image_zones(self, kind: str) -> None:
         if self._opened_station is None:
@@ -1875,9 +2017,9 @@ class MainWindow(QMainWindow):
         if image is not None and frame_size is None:
             frame_size = (image.width(), image.height())
         moment = (
-            frame.absolute_timestamp
-            if frame is not None
-            else (part.video_start_time if part is not None else None)
+            part.video_start_time
+            if part is not None
+            else (frame.absolute_timestamp if frame is not None else None)
         )
         dialog = ImageZonesDialog(
             kind=kind,

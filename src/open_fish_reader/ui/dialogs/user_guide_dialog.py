@@ -53,6 +53,14 @@ _GUIDE_HTML = """
 <ul>
   <li>Utilisez les boutons du bandeau inférieur ou les flèches du clavier.</li>
   <li><b>Espace</b> lance ou met en pause la lecture.</li>
+  <li>En pause, la <b>molette</b> zoome sur l'image autour du curseur (jusqu'à ×8) ; glissez
+      pour vous déplacer, double-cliquez pour revenir à l'image entière. Mesures et rectangles
+      restent possibles en zoom. La lecture repart sur l'image entière.</li>
+  <li><b>Configuration &gt; Vidéo dans une fenêtre séparée</b> sort le lecteur dans sa propre
+      fenêtre, à placer sur un autre écran (par exemple en portrait pour une vitre haute,
+      avec la zone utile). <b>F11</b> la met en plein écran, <b>Échap</b> en sort. Les raccourcis
+      (Espace, flèches, espèces, + / 0 / −) fonctionnent dans les deux fenêtres. Fermer la fenêtre
+      vidéo ramène le lecteur ; position et écran sont mémorisés.</li>
   <li>Les informations de station, journée, fichier, image et horodatage sont affichées au-dessus de la vidéo.</li>
 </ul>
 
@@ -134,6 +142,20 @@ _GUIDE_HTML = """
   <li>Ouvrez une séquence avant d'ajouter une zone : le rectangle se trace sur l'image affichée
       (bouton <b>Tracer le rectangle sur l'image</b>) ou se saisit en pixels. Les dates de début
       et de fin sont incluses ; « Sans date de fin » laisse la zone en vigueur.</li>
+</ul>
+
+<h2>Réglages de l'image (luminosité, gamma)</h2>
+<ul>
+  <li><b>Configuration &gt; Réglages de l'image (luminosité, gamma)…</b> ouvre une fenêtre qui
+      peut rester ouverte pendant la lecture.</li>
+  <li><b>Image entière</b> : luminosité, contraste et gamma (au-dessus de 1, les zones sombres
+      sont éclaircies sans brûler les zones claires).</li>
+  <li><b>Zone réglée séparément</b> : tracez une zone sur l'aperçu, ou choisissez
+      <b>Tiers bas de l'image</b>, pour éclaircir par exemple le bas de la vitre. Ses réglages
+      s'ajoutent à ceux de l'image entière. Le fondu adoucit la transition sur les bords de la zone
+      situés à l'intérieur de l'image.</li>
+  <li>Seul l'affichage change : les vidéos, les mesures, les exports et les analyses utilisent
+      l'image d'origine. Les réglages sont mémorisés pour chaque station.</li>
 </ul>
 
 <h2>6. Exporter des médias</h2>

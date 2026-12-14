@@ -14,10 +14,15 @@ from PySide6.QtGui import (
     QPainter,
     QPen,
     QPixmap,
+    QWheelEvent,
 )
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
+from ...video.image_adjustment import ImageAdjustments, adjust_image
+
 MINIMUM_BOX_SIZE_PIXELS = 4.0
+MAXIMUM_ZOOM = 8.0
+ZOOM_STEP = 1.25  # par cran de molette
 
 
 # Zones du détecteur du Counter : bleu clair, distinct des annotations.
@@ -44,10 +49,14 @@ class VideoWidget(QWidget):
     # Rectangle tracé, en pixels image.
     box_drawn = Signal(QRectF)
     box_drawing_cancelled = Signal()
+    zoom_changed = Signal(float)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._image: QImage | None = None
+        # Image réglée (luminosité, gamma) pour l'affichage seulement.
+        self._display_image: QImage | None = None
+        self._adjustments: ImageAdjustments | None = None
         self._measurement_active = False
         self._measurement_points: list[QPointF] = []
         self._box_drawing_active = False
@@ -60,6 +69,11 @@ class VideoWidget(QWidget):
         self._zone_overlays: list[tuple[QRectF, QColor]] = []
         # Partie de l'image affichée (rognage), None : image entière.
         self._view_region: QRectF | None = None
+        # Zoom à la molette dans la partie affichée ; centre en pixels image.
+        self._zoom = 1.0
+        self._zoom_center: QPointF | None = None
+        self._zoom_enabled = True
+        self._pan_last: QPointF | None = None
         self.setMinimumSize(0, 180)
         self.setStyleSheet("background-color: #111;")
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
@@ -70,7 +84,27 @@ class VideoWidget(QWidget):
 
     def set_image(self, image: QImage) -> None:
         self._image = image
+        self._display_image = None
         self.update()
+
+    @property
+    def image_adjustments(self) -> ImageAdjustments | None:
+        return self._adjustments
+
+    def set_image_adjustments(self, adjustments: ImageAdjustments | None) -> None:
+        """Réglages d'affichage ; mesures et coordonnées restent sur l'image d'origine."""
+        if adjustments == self._adjustments:
+            return
+        self._adjustments = adjustments
+        self._display_image = None
+        self.update()
+
+    def displayed_image(self) -> QImage | None:
+        if self._image is None:
+            return None
+        if self._display_image is None:
+            self._display_image = adjust_image(self._image, self._adjustments)
+        return self._display_image
 
     def clear(self) -> None:
         self.cancel_measurement()
@@ -78,6 +112,8 @@ class VideoWidget(QWidget):
         self._annotation_overlays = []
         self._detection_boxes = []
         self._image = None
+        self._display_image = None
+        self.reset_zoom()
         self.update()
 
     @property
@@ -124,7 +160,53 @@ class VideoWidget(QWidget):
         if region == self._view_region:
             return
         self._view_region = QRectF(region) if region is not None else None
+        self.reset_zoom()
         self.update()
+
+    @property
+    def zoom(self) -> float:
+        return self._zoom
+
+    def set_zoom_enabled(self, enabled: bool) -> None:
+        """Molette active ou non (ex. seulement à l'arrêt) ; désactiver ramène à l'image entière."""
+        self._zoom_enabled = enabled
+        if not enabled:
+            self.reset_zoom()
+
+    def reset_zoom(self) -> None:
+        self._pan_last = None
+        if self._zoom == 1.0 and self._zoom_center is None:
+            return
+        self._zoom = 1.0
+        self._zoom_center = None
+        self.unsetCursor()
+        self.update()
+        self.zoom_changed.emit(1.0)
+
+    def zoom_at(self, factor: float, widget_position: QPointF) -> None:
+        """Zoome en gardant sous le curseur le point d'image qui s'y trouve."""
+        if self._image is None or self._image.isNull():
+            return
+        target = self._image_target_rect()
+        if target.isEmpty():
+            return
+        anchor = self._clamped_widget_to_image(widget_position)
+        zoom = min(MAXIMUM_ZOOM, max(1.0, self._zoom * factor))
+        if zoom <= 1.0 + 1e-6:
+            self.reset_zoom()
+            return
+        base = self._base_rect()
+        width, height = base.width() / zoom, base.height() / zoom
+        x = min(max(widget_position.x(), target.left()), target.right())
+        y = min(max(widget_position.y(), target.top()), target.bottom())
+        left = anchor.x() - (x - target.left()) / target.width() * width
+        top = anchor.y() - (y - target.top()) / target.height() * height
+        changed = zoom != self._zoom
+        self._zoom = zoom
+        self._zoom_center = QPointF(left + width / 2, top + height / 2)
+        self.update()
+        if changed:
+            self.zoom_changed.emit(zoom)
 
     def set_zone_overlays(self, zones: list[tuple[QRectF, QColor]]) -> None:
         self._zone_overlays = list(zones)
@@ -225,7 +307,8 @@ class VideoWidget(QWidget):
             painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "Aucune vidéo chargée")
             return
         target = self._image_target_rect()
-        painter.drawPixmap(target, QPixmap.fromImage(self._image), self._source_rect())
+        image = self.displayed_image() or self._image
+        painter.drawPixmap(target, QPixmap.fromImage(image), self._source_rect())
         painter.setClipRect(target)
         if self._zone_overlays:
             self._paint_zone_overlays(painter, target)
@@ -247,6 +330,11 @@ class VideoWidget(QWidget):
                 self.update()
             event.accept()
             return
+        if self._can_pan(event):
+            self._pan_last = event.position()
+            self.setCursor(Qt.CursorShape.ClosedHandCursor)
+            event.accept()
+            return
         if not self._measurement_active or event.button() != Qt.MouseButton.LeftButton:
             super().mousePressEvent(event)
             return
@@ -262,6 +350,18 @@ class VideoWidget(QWidget):
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
         if self._box_drawing_active and self._box_start is not None:
             self._box_end = self._clamped_widget_to_image(event.position())
+            self.update()
+            event.accept()
+            return
+        if self._pan_last is not None and self._zoom_center is not None:
+            source = self._source_rect()
+            target = self._image_target_rect()
+            delta = event.position() - self._pan_last
+            self._pan_last = event.position()
+            self._zoom_center = QPointF(
+                self._zoom_center.x() - delta.x() * source.width() / target.width(),
+                self._zoom_center.y() - delta.y() * source.height() / target.height(),
+            )
             self.update()
             event.accept()
             return
@@ -290,7 +390,34 @@ class VideoWidget(QWidget):
             self.box_drawn.emit(rect)
             event.accept()
             return
+        if self._pan_last is not None:
+            self._pan_last = None
+            self._update_zoom_cursor()
+            event.accept()
+            return
         super().mouseReleaseEvent(event)
+
+    def wheelEvent(self, event: QWheelEvent) -> None:
+        steps = event.angleDelta().y() / 120
+        if not self._zoom_enabled or self._image is None or steps == 0:
+            super().wheelEvent(event)
+            return
+        self.zoom_at(ZOOM_STEP**steps, event.position())
+        self._update_zoom_cursor()
+        event.accept()
+
+    def _can_pan(self, event: QMouseEvent) -> bool:
+        if self._zoom <= 1.0 or self.interaction_active:
+            return False
+        return event.button() in (Qt.MouseButton.LeftButton, Qt.MouseButton.MiddleButton)
+
+    def _update_zoom_cursor(self) -> None:
+        if self.interaction_active:
+            return
+        if self._zoom > 1.0:
+            self.setCursor(Qt.CursorShape.OpenHandCursor)
+        else:
+            self.unsetCursor()
 
     def contextMenuEvent(self, event: QContextMenuEvent) -> None:
         if self.interaction_active or self._image is None:
@@ -305,6 +432,14 @@ class VideoWidget(QWidget):
         if self._measurement_active and event.button() == Qt.MouseButton.LeftButton:
             # Le premier clic du double-clic a déjà ajouté le point final.
             self.finish_measurement()
+            event.accept()
+            return
+        if (
+            event.button() == Qt.MouseButton.LeftButton
+            and self._zoom > 1.0
+            and not self.interaction_active
+        ):
+            self.reset_zoom()
             event.accept()
             return
         super().mouseDoubleClickEvent(event)
@@ -332,8 +467,8 @@ class VideoWidget(QWidget):
                 return
         super().keyPressEvent(event)
 
-    def _source_rect(self) -> QRectF:
-        """Partie de l'image affichée, en pixels image."""
+    def _base_rect(self) -> QRectF:
+        """Image entière ou zone utile (rognage), en pixels image."""
         if self._image is None or self._image.isNull():
             return QRectF()
         full = QRectF(0, 0, self._image.width(), self._image.height())
@@ -341,6 +476,18 @@ class VideoWidget(QWidget):
             return full
         region = self._view_region.intersected(full)
         return region if region.width() > 0 and region.height() > 0 else full
+
+    def _source_rect(self) -> QRectF:
+        """Partie de l'image affichée (rognage puis zoom), en pixels image."""
+        base = self._base_rect()
+        if self._zoom <= 1.0 or self._zoom_center is None or base.isEmpty():
+            return base
+        width, height = base.width() / self._zoom, base.height() / self._zoom
+        # Le centre est ramené dans la zone pour ne jamais sortir de l'image.
+        x = min(max(self._zoom_center.x(), base.left() + width / 2), base.right() - width / 2)
+        y = min(max(self._zoom_center.y(), base.top() + height / 2), base.bottom() - height / 2)
+        self._zoom_center = QPointF(x, y)
+        return QRectF(x - width / 2, y - height / 2, width, height)
 
     def _image_target_rect(self) -> QRectF:
         source = self._source_rect()
@@ -390,10 +537,13 @@ class VideoWidget(QWidget):
     def _paint_zone_overlays(self, painter: QPainter, target: QRectF) -> None:
         painter.save()
         for rect, color in self._zone_overlays:
+            # Couleur opaque : remplissage léger ; couleur transparente : contour seul.
             fill = QColor(color)
-            fill.setAlpha(60)
+            fill.setAlpha(60 if color.alpha() == 255 else color.alpha())
+            outline = QColor(color)
+            outline.setAlpha(255)
             painter.setBrush(fill)
-            painter.setPen(QPen(color, 2))
+            painter.setPen(QPen(outline, 2))
             painter.drawRect(self._image_rect_to_widget(rect, target))
         painter.restore()
 

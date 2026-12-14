@@ -166,6 +166,15 @@ def test_zone_dialogs(qapp, annotation_database) -> None:
     dialog.table.selectRow(1)
     assert dialog.edit_button.isEnabled()
     assert len(dialog.preview._zone_overlays) == 2  # zone en vigueur + zone sélectionnée
+    assert dialog.preview_label.text() == (
+        "Séquence affichée (12/11/2026) : zone utile à partir du 10/11/2026 appliquée."
+    )
+    dialog._reference_moment = moment(5)
+    dialog._update_preview()
+    assert "zone utile du 01/11/2026 au 09/11/2026 appliquée" in dialog.preview_label.text()
+    dialog._reference_moment = datetime(2026, 10, 1, tzinfo=TZ)
+    dialog._update_preview()
+    assert "aucune zone utile en vigueur" in dialog.preview_label.text()
     editor.deleteLater()
     dialog.deleteLater()
 

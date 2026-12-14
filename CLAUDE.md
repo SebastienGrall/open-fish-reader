@@ -43,6 +43,17 @@ Paquet `src/open_fish_reader/` (PySide6 + PyAV + SQLite), lancé par
   (`scaled_to`). Menu Configuration (`ui/dialogs/image_zone_dialogs.py`) ;
   la zone utile recadre l'affichage (`VideoWidget.set_view_region`, QSettings
   `display/crop_to_region`) et les deux filtrent le rejeu (centre des objets).
+- Réglages d'affichage (`video/image_adjustment.py`, numpy) : luminosité,
+  contraste, gamma globaux + une zone réglée séparément avec fondu ;
+  `VideoWidget.set_image_adjustments` garde l'image d'origine pour les
+  mesures et exports. Préférence QSettings par station
+  (`display/image_adjustments/<nom du fichier de base>`), pas en base.
+- Vidéo détachée (`ui/widgets/detached_video_window.py`) : le `ReaderWidget`
+  passe dans une fenêtre fille (`Qt.Window`) et un `VideoPlaceholder` prend
+  sa place dans le splitter. Les raccourcis doivent couvrir les deux
+  fenêtres : `PlaybackKeyboardFilter(extra_windows_callback=…)`, les
+  `QShortcut` + / 0 / - créés aussi sur la fenêtre détachée, et
+  `MainWindow._handle_reader_key` pour les flèches et la vitesse.
 - Suivi du dépouillement (tables v10) : opérateur (QSettings
   `review/operator`), sessions de temps actif (`services/review_time_tracker.py`,
   horloge injectable), journées traitées.

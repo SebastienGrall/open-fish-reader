@@ -292,7 +292,7 @@ class ImageZonesDialog(QDialog):
         if image is not None:
             self.preview.set_image(image)
         self.preview_label = QLabel()
-        self.preview_label.setStyleSheet("color: gray;")
+        self.preview_label.setWordWrap(True)
 
         self.add_button = QPushButton("Ajouter…")
         self.edit_button = QPushButton("Modifier…")
@@ -372,12 +372,23 @@ class ImageZonesDialog(QDialog):
             overlays.append((QRectF(x, y, w, h), color))
             shown += 1
         self.preview.set_zone_overlays(overlays)
-        moment = (
-            f" le {self._reference_moment:%d/%m/%Y}" if self._reference_moment is not None else ""
-        )
-        self.preview_label.setText(
-            f"Aperçu sur l'image affichée{moment} : {shown} zone(s) en vigueur ou sélectionnée."
-        )
+        self.preview_label.setText(self._applied_text(shown))
+
+    def _applied_text(self, shown: int) -> str:
+        if self._reference_moment is None:
+            return f"Aperçu : {shown} zone(s)."
+        day = f"{self._reference_moment:%d/%m/%Y}"
+        active = [zone for zone in self._zones if zone.is_valid_at(self._reference_moment)]
+        if self._kind != REGION_OF_INTEREST:
+            return f"Séquence affichée ({day}) : {len(active)} zone(s) d'exclusion en vigueur."
+        if not active:
+            return (
+                f"Séquence affichée ({day}) : aucune zone utile en vigueur, "
+                "l'image entière est affichée."
+            )
+        start, end = zone_period_text(active[0])
+        period = f"à partir du {start}" if active[0].valid_to is None else f"du {start} au {end}"
+        return f"Séquence affichée ({day}) : zone utile {period} appliquée."
 
     def _default_day(self) -> date:
         return (self._reference_moment or datetime.now().astimezone()).date()

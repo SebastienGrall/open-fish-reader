@@ -26,6 +26,7 @@ class PlaybackKeyboardFilter(QObject):
         measurement_active_callback: Callable[[], bool],
         playback_available_callback: Callable[[], bool],
         taxon_shortcut_callback: Callable[[str], bool],
+        extra_windows_callback: Callable[[], list[QWidget]] | None = None,
     ) -> None:
         super().__init__(main_window)
 
@@ -34,6 +35,8 @@ class PlaybackKeyboardFilter(QObject):
         self._measurement_active_callback = measurement_active_callback
         self._playback_available_callback = playback_available_callback
         self._taxon_shortcut_callback = taxon_shortcut_callback
+        # Autres fenêtres où les raccourcis s'appliquent (ex. vidéo détachée).
+        self._extra_windows_callback = extra_windows_callback or (list)
 
     def eventFilter(
         self,
@@ -49,7 +52,9 @@ class PlaybackKeyboardFilter(QObject):
         if QApplication.activeModalWidget() is not None:
             return False
 
-        if QApplication.activeWindow() is not self._main_window:
+        windows = [self._main_window, *self._extra_windows_callback()]
+
+        if QApplication.activeWindow() not in windows:
             return False
 
         focused = QApplication.focusWidget()
@@ -57,7 +62,7 @@ class PlaybackKeyboardFilter(QObject):
         if focused is None:
             return False
 
-        if not (focused is self._main_window or self._main_window.isAncestorOf(focused)):
+        if not any(focused is window or window.isAncestorOf(focused) for window in windows):
             return False
 
         # Ne jamais intercepter les touches
