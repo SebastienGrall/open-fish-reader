@@ -17,6 +17,7 @@ from ...domain.annotation import (
     NonFishClass,
 )
 from ...domain.station_orientation import VISUAL_DIRECTIONS
+from ..migration_v11 import GEOMETRY_ORIGINS
 
 
 class AnnotationRepository:
@@ -212,8 +213,8 @@ class AnnotationRepository:
             """
             INSERT INTO annotation_boxes (
                 object_id, video_part_id, frame_number, pts, x, y, width, height,
-                frame_width, frame_height, source, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                frame_width, frame_height, source, geometry_origin, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 object_id,
@@ -227,6 +228,7 @@ class AnnotationRepository:
                 frame_width,
                 frame_height,
                 source,
+                box.geometry_origin,
                 timestamp,
                 timestamp,
             ),
@@ -286,7 +288,8 @@ class AnnotationRepository:
             """
             UPDATE annotation_boxes
             SET video_part_id = ?, frame_number = ?, pts = ?, x = ?, y = ?,
-                width = ?, height = ?, frame_width = ?, frame_height = ?, updated_at = ?
+                width = ?, height = ?, frame_width = ?, frame_height = ?,
+                geometry_origin = ?, updated_at = ?
             WHERE id = ?
             """,
             (
@@ -299,6 +302,7 @@ class AnnotationRepository:
                 box.height,
                 frame_width,
                 frame_height,
+                box.geometry_origin,
                 now.isoformat(timespec="milliseconds"),
                 box_id,
             ),
@@ -386,6 +390,8 @@ class AnnotationRepository:
             raise ValueError("Le rectangle doit être situé sur une partie de son événement.")
         if box.frame_number < 0:
             raise ValueError("Le numéro d'image est invalide.")
+        if box.geometry_origin not in GEOMETRY_ORIGINS:
+            raise ValueError(f"Origine de rectangle inconnue : {box.geometry_origin}")
 
         frame_width = int(part["frame_width"])
         frame_height = int(part["frame_height"])
@@ -432,6 +438,7 @@ class AnnotationRepository:
                     frame_width=int(row["frame_width"]),
                     frame_height=int(row["frame_height"]),
                     source=str(row["source"]),
+                    geometry_origin=str(row["geometry_origin"]),
                 )
             )
         return result

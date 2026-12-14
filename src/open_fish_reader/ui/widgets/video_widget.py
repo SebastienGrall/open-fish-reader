@@ -20,6 +20,10 @@ from PySide6.QtWidgets import QSizePolicy, QWidget
 MINIMUM_BOX_SIZE_PIXELS = 4.0
 
 
+# Zones du détecteur du Counter : bleu clair, distinct des annotations.
+DETECTION_COLOR = QColor("#64d2ff")
+
+
 @dataclass(frozen=True, slots=True)
 class AnnotationOverlay:
     """Rectangle annoté affiché en surimpression, en pixels image."""
@@ -34,8 +38,9 @@ class VideoWidget(QWidget):
     measurement_changed = Signal(object, float)
     measurement_finished = Signal(object, float)
     measurement_cancelled = Signal()
-    # Position globale du clic, identifiant de l'objet visé ou None.
-    context_menu_requested = Signal(QPoint, object)
+    # Position globale du clic, identifiant de l'objet visé ou None,
+    # point du clic en pixels image (QPointF) ou None hors de l'image.
+    context_menu_requested = Signal(QPoint, object, object)
     # Rectangle tracé, en pixels image.
     box_drawn = Signal(QRectF)
     box_drawing_cancelled = Signal()
@@ -50,6 +55,7 @@ class VideoWidget(QWidget):
         self._box_end: QPointF | None = None
         self._annotation_overlays: list[AnnotationOverlay] = []
         self._annotations_visible = True
+        self._detection_boxes: list[QRectF] = []
         self.setMinimumSize(0, 180)
         self.setStyleSheet("background-color: #111;")
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
@@ -66,6 +72,7 @@ class VideoWidget(QWidget):
         self.cancel_measurement()
         self.cancel_box_drawing()
         self._annotation_overlays = []
+        self._detection_boxes = []
         self._image = None
         self.update()
 
@@ -96,6 +103,17 @@ class VideoWidget(QWidget):
 
     def set_annotation_overlays(self, overlays: list[AnnotationOverlay]) -> None:
         self._annotation_overlays = list(overlays)
+        self.update()
+
+    @property
+    def detection_boxes(self) -> list[QRectF]:
+        return list(self._detection_boxes)
+
+    def set_detection_boxes(self, boxes: list[QRectF]) -> None:
+        """Zones du détecteur du Counter pour l'image affichée (pixels image)."""
+        if not boxes and not self._detection_boxes:
+            return
+        self._detection_boxes = list(boxes)
         self.update()
 
     def start_box_drawing(self) -> bool:
@@ -183,6 +201,8 @@ class VideoWidget(QWidget):
             return
         target = self._image_target_rect()
         painter.drawPixmap(target.toRect(), QPixmap.fromImage(self._image))
+        if self._detection_boxes:
+            self._paint_detection_boxes(painter, target)
         if self._annotations_visible and self._annotation_overlays:
             self._paint_annotations(painter, target)
         if self._box_start is not None and self._box_end is not None:
@@ -249,7 +269,8 @@ class VideoWidget(QWidget):
             event.accept()
             return
         object_id = self.overlay_at(QPointF(event.pos()))
-        self.context_menu_requested.emit(event.globalPos(), object_id)
+        image_point = self._widget_to_image(QPointF(event.pos()))
+        self.context_menu_requested.emit(event.globalPos(), object_id, image_point)
         event.accept()
 
     def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
@@ -323,6 +344,16 @@ class VideoWidget(QWidget):
             self._image_to_widget(rect.topLeft(), target),
             self._image_to_widget(rect.bottomRight(), target),
         )
+
+    def _paint_detection_boxes(self, painter: QPainter, target: QRectF) -> None:
+        pen = QPen(DETECTION_COLOR, 1, Qt.PenStyle.DashLine)
+        pen.setCosmetic(True)
+        painter.save()
+        painter.setPen(pen)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        for rect in self._detection_boxes:
+            painter.drawRect(self._image_rect_to_widget(rect, target))
+        painter.restore()
 
     def _paint_annotations(self, painter: QPainter, target: QRectF) -> None:
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)

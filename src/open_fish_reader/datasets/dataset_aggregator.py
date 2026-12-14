@@ -29,6 +29,7 @@ from uuid import uuid4
 from .dataset_format import (
     CONFLICT_COLUMNS,
     CONFLICTS_FILE,
+    OBJECT_COLUMN_DEFAULTS,
     OBJECT_COLUMNS,
     OBJECTS_FILE,
     SEQUENCE_COLUMNS,
@@ -192,7 +193,7 @@ def _load_source(folder: Path) -> _SourceDataset:
     for row in read_csv(folder / VIDEO_PARTS_FILE, VIDEO_PART_COLUMNS):
         parts[(row["station_name"], row["source_event_id"])].append(row)
     objects: dict[SequenceKey, list[dict[str, str]]] = defaultdict(list)
-    for row in read_csv(folder / OBJECTS_FILE, OBJECT_COLUMNS):
+    for row in read_csv(folder / OBJECTS_FILE, OBJECT_COLUMNS, OBJECT_COLUMN_DEFAULTS):
         objects[(row["station_name"], row["source_event_id"])].append(row)
     return _SourceDataset(folder, manifest, sequences, parts, objects)
 

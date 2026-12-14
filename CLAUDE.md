@@ -1,0 +1,62 @@
+# Open Fish Reader
+
+Contexte commun avec Open Fish Counter (contrat de données, conventions,
+packaging, règles de travail) :
+
+@../open-fish-commun.md
+
+## Architecture
+
+Paquet `src/open_fish_reader/` (PySide6 + PyAV + SQLite), lancé par
+`python -m open_fish_reader` :
+
+- `indexing/` : lecture des JSON `video_part` du Counter (`json_validator.py`
+  vérifie `record_type` avant `schema_version` : les autres types de fichier,
+  quel que soit leur schéma, sont ignorés).
+- `database/` : une base SQLite par station dans les données de l'application
+  (nom de fichier dérivé du chemin du dossier source : les identifiants SQLite
+  diffèrent d'un poste à l'autre). Migrations séquentielles dans
+  `migrations.py` + `migration_vN.py` ; `DATABASE_SCHEMA_VERSION` dans
+  `core/constants.py`. Dépôts dans `database/repositories/`.
+- `domain/` : objets métier ; `services/` : règles métier, une connexion par
+  appel (`open_database` … `finally: close()`).
+- `ui/` : fenêtre principale, `controllers/annotation_controller.py` (menu du
+  clic droit), `dialogs/`, `widgets/`, `workers/` (QThread).
+- Annotation pour l'apprentissage (tables v9) : un rectangle par objet,
+  poisson ou non-poisson, sens visuel et migratoire (orientation de la
+  station dans Configuration). Conception : `docs/architecture/Open_Fish_Reader_Annotation.txt`.
+- `datasets/` : export d'un jeu de données (CSV + images + vidéos) et
+  agrégation des exports de plusieurs postes, clés stables
+  (`station_name`, `source_event_id`) et `uuid` d'objet ; sans Qt sauf
+  l'écriture des PNG. CLI : `python -m open_fish_reader.datasets.dataset_aggregator DEST SRC...`
+- `video/motion_trace.py` : lecture des traces `.motion.json` du Counter ;
+  zones affichées et proposées au clic droit par le contrôleur d'annotation
+  (`annotation_boxes.geometry_origin`, base v11).
+- Suivi du dépouillement (tables v10) : opérateur (QSettings
+  `review/operator`), sessions de temps actif (`services/review_time_tracker.py`,
+  horloge injectable), journées traitées.
+
+## Commandes (Windows, depuis la racine)
+
+- Python : `.venv/Scripts/python` (pas de `python` dans le PATH de Git Bash).
+- Tests : `QT_QPA_PLATFORM=offscreen .venv/Scripts/python -m pytest -q`
+  (fixture `annotation_database` dans `tests/conftest.py`).
+- Lint : `.venv/Scripts/python -m ruff format --check .` et `... -m ruff check .`
+- Build Windows : `build_installer.ps1` dans un PowerShell où le venv est en
+  tête du PATH (il appelle `python`, `ruff`, `pytest`) →
+  `installer_output/OpenFishReader-<version>-Setup.exe`.
+- Build Debian (sur le poste Debian) : `./build_deb.sh`.
+
+## Précautions propres au Reader
+
+- Toute évolution de la base passe par une nouvelle migration `vN` (jamais
+  de modification d'une migration publiée) ; prévenir l'utilisateur de
+  sauvegarder sa base avant d'installer une version qui migre.
+- Fins de ligne : `.py`, `.toml`, `.md` en LF, `.ps1` et `.iss` en CRLF
+  (`.gitattributes`) ; dans les scripts Python d'édition, écrire en octets
+  pour ne pas convertir.
+- Les tests et essais Qt utilisent un `organizationName` dédié (ex.
+  `OFR-smoke-test`) pour ne pas lire ni écrire les préférences réelles.
+- Les signaux d'un worker connectés à une lambda s'exécutent dans le thread
+  du worker : connecter les slots d'interface à des méthodes du QObject
+  principal.

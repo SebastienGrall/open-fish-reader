@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QPoint, QRectF, Signal, Slot
+from PySide6.QtCore import QObject, QPoint, QPointF, QRectF, QSettings, Signal, Slot
 from PySide6.QtGui import QAction, QColor
 from PySide6.QtWidgets import QDialog, QMenu, QMessageBox, QWidget
 
@@ -15,6 +15,13 @@ from ...domain.indexed_video_part import IndexedVideoPart
 from ...domain.taxon import Taxon
 from ...services.annotation_service import AnnotationObjectValue, AnnotationService
 from ...video.frame import DecodedFrame
+from ...video.motion_trace import (
+    DetectionBlob,
+    MotionTrace,
+    MotionTraceError,
+    load_motion_trace,
+    trace_path_for,
+)
 from ..dialogs.annotation_object_dialog import AnnotationObjectDialog
 from ..widgets.video_widget import AnnotationOverlay, VideoWidget
 
@@ -23,6 +30,7 @@ logger = logging.getLogger(__name__)
 FISH_COLOR = QColor("#30d158")
 NON_FISH_COLOR = QColor("#ff9f0a")
 DIRECTION_SYMBOLS = {1: "+", -1: "−", 0: "0"}
+SETTINGS_SHOW_DETECTIONS = "annotation/show_counter_detections"
 
 
 @dataclass(slots=True)
@@ -66,6 +74,12 @@ class AnnotationController(QObject):
         self._part_objects: list[AnnotationObject] = []
         self._pending_box: _PendingBox | None = None
         self._last_class: tuple[int | None, int | None] | None = None
+        # Trace de détection du Counter de la partie courante.
+        self._trace: MotionTrace | None = None
+        self._trace_message = ""
+        self._detections_visible = bool(
+            QSettings().value(SETTINGS_SHOW_DETECTIONS, True, type=bool)
+        )
         # Remplaçable par les tests : ouvre le menu de façon modale.
         self.exec_menu: Callable[[QMenu, QPoint], object] = lambda menu, position: menu.exec(
             position
@@ -87,6 +101,8 @@ class AnnotationController(QObject):
         self._part_objects = []
         self._pending_box = None
         self._last_class = None
+        self._trace = None
+        self._trace_message = ""
         self._non_fish_classes = (
             self._service.list_non_fish_classes(database_path) if database_path else []
         )
@@ -100,18 +116,59 @@ class AnnotationController(QObject):
         self._video_widget.cancel_box_drawing()
         self._current_part = part
         self._current_frame = None
+        self._load_trace(part)
         self._reload_part_objects()
 
     def set_current_frame(self, frame: DecodedFrame | None) -> None:
         self._current_frame = frame
         self._refresh_overlays()
 
+    @property
+    def trace(self) -> MotionTrace | None:
+        return self._trace
+
+    @property
+    def detections_visible(self) -> bool:
+        return self._detections_visible
+
+    def set_detections_visible(self, visible: bool) -> None:
+        self._detections_visible = visible
+        QSettings().setValue(SETTINGS_SHOW_DETECTIONS, visible)
+        self._refresh_detections()
+
+    def _load_trace(self, part: IndexedVideoPart | None) -> None:
+        """Trace du Counter voisine de la vidéo ; facultative (Counter ≥ 1.2.0)."""
+        self._trace = None
+        self._trace_message = ""
+        if part is None:
+            return
+        path = trace_path_for(part.video_path)
+        if not path.is_file():
+            self._trace_message = "aucune trace pour cette vidéo"
+            return
+        try:
+            self._trace = load_motion_trace(path, part.frame_width, part.frame_height)
+        except MotionTraceError as error:
+            logger.warning("Trace de détection ignorée : %s", error)
+            self._trace_message = "trace illisible (voir le journal)"
+            return
+        logger.info(
+            "Trace de détection chargée : %s (%s image(s) avec zones)",
+            path.name,
+            self._trace.frames_with_blobs,
+        )
+
     # ------------------------------------------------------------------
     # Menu contextuel
     # ------------------------------------------------------------------
 
-    @Slot(QPoint, object)
-    def _show_context_menu(self, global_position: QPoint, object_id: int | None) -> None:
+    @Slot(QPoint, object, object)
+    def _show_context_menu(
+        self,
+        global_position: QPoint,
+        object_id: int | None,
+        image_point: QPointF | None = None,
+    ) -> None:
         if self._database_path is None or self._current_part is None:
             return
         if self._current_frame is None:
@@ -134,6 +191,12 @@ class AnnotationController(QObject):
             menu.addAction("Supprimer l'objet", lambda: self._delete_object(object_id))
             menu.addSeparator()
 
+        blob = self._blob_at(image_point)
+        if blob is not None:
+            menu.addAction(
+                f"Annoter la zone détectée ({blob.width:.0f} × {blob.height:.0f} px)…",
+                lambda: self._annotate_blob(blob),
+            )
         menu.addAction("Entourer un objet…", self._start_box)
         menu.addSeparator()
 
@@ -168,6 +231,14 @@ class AnnotationController(QObject):
         visibility.setCheckable(True)
         visibility.setChecked(self._video_widget.annotations_visible)
         visibility.toggled.connect(self._video_widget.set_annotations_visible)
+        if self._trace is not None:
+            detections = menu.addAction("Afficher les zones de détection du Counter")
+            detections.setCheckable(True)
+            detections.setChecked(self._detections_visible)
+            detections.toggled.connect(self.set_detections_visible)
+        else:
+            unavailable = menu.addAction(f"Zones de détection : {self._trace_message}")
+            unavailable.setEnabled(False)
 
         self.exec_menu(menu, global_position)
 
@@ -201,7 +272,30 @@ class AnnotationController(QObject):
     def _box_drawn(self, rect: QRectF) -> None:
         pending = self._pending_box
         self._pending_box = None
-        if pending is None or self._database_path is None or self._station_id is None:
+        if pending is None:
+            return
+        self._annotate_rect(pending, rect, "drawn")
+
+    def _blob_at(self, image_point: QPointF | None) -> DetectionBlob | None:
+        # Seules les zones affichées sont proposées.
+        if not self._detections_visible:
+            return None
+        if image_point is None or self._trace is None or self._current_frame is None:
+            return None
+        return self._trace.blob_at(
+            self._current_frame.frame_number, image_point.x(), image_point.y()
+        )
+
+    def _annotate_blob(self, blob: DetectionBlob) -> None:
+        if self._current_part is None or self._current_frame is None:
+            return
+        pending = _PendingBox(self._current_part, self._current_frame)
+        rect = QRectF(blob.x, blob.y, blob.width, blob.height)
+        self._annotate_rect(pending, rect, "counter_detector")
+
+    def _annotate_rect(self, pending: _PendingBox, rect: QRectF, geometry_origin: str) -> None:
+        """Ouvre la fiche de l'objet puis enregistre l'objet et son rectangle."""
+        if self._database_path is None or self._station_id is None:
             return
 
         initial = None
@@ -235,6 +329,7 @@ class AnnotationController(QObject):
             y=rect.y(),
             width=rect.width(),
             height=rect.height(),
+            geometry_origin=geometry_origin,
         )
         try:
             result = self._service.create_object(
@@ -252,13 +347,15 @@ class AnnotationController(QObject):
 
         self._last_class = (value.taxon_id, value.non_fish_class_id)
         logger.info(
-            "Objet annoté : id=%s video_part_id=%s frame=%s taxon=%s non_poisson=%s sens=%s",
+            "Objet annoté : id=%s video_part_id=%s frame=%s taxon=%s non_poisson=%s sens=%s "
+            "rectangle=%s",
             result.object_id,
             pending.part.id,
             pending.frame.frame_number,
             value.taxon_id,
             value.non_fish_class_id,
             value.migration_direction,
+            geometry_origin,
         )
         self._reload_part_objects()
         self._show_message(self._saved_message(value, result.orientation_known))
@@ -383,7 +480,20 @@ class AnnotationController(QObject):
             annotation.contains_fish if annotation else None,
         )
 
+    def _refresh_detections(self) -> None:
+        frame = self._current_frame
+        if not self._detections_visible or self._trace is None or frame is None:
+            self._video_widget.set_detection_boxes([])
+            return
+        self._video_widget.set_detection_boxes(
+            [
+                QRectF(blob.x, blob.y, blob.width, blob.height)
+                for blob in self._trace.blobs_at(frame.frame_number)
+            ]
+        )
+
     def _refresh_overlays(self) -> None:
+        self._refresh_detections()
         part = self._current_part
         frame = self._current_frame
         if part is None or frame is None:

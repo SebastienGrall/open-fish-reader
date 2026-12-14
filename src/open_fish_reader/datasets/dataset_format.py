@@ -79,6 +79,7 @@ OBJECT_COLUMNS = (
     "visual_direction",
     "confidence",
     "source",
+    "geometry_origin",
     "model_version",
     "score",
     "comment",
@@ -99,6 +100,10 @@ OBJECT_COLUMNS = (
     "image_path",
     "object_updated_at",
 )
+
+# Colonnes ajoutées après la version 0.10.0 : absentes des anciens exports, elles
+# prennent cette valeur à la lecture (le format reste en version 1).
+OBJECT_COLUMN_DEFAULTS = {"geometry_origin": "drawn"}
 
 CONFLICT_COLUMNS = (
     "station_name",
@@ -132,15 +137,29 @@ def write_csv(path: Path, columns: tuple[str, ...], rows: Iterable[Mapping[str, 
     return count
 
 
-def read_csv(path: Path, columns: tuple[str, ...]) -> list[dict[str, str]]:
+def read_csv(
+    path: Path,
+    columns: tuple[str, ...],
+    defaults: Mapping[str, str] | None = None,
+) -> list[dict[str, str]]:
+    """Lit un CSV du format ; ``defaults`` complète les colonnes facultatives absentes."""
+    defaults = defaults or {}
     if not path.is_file():
         raise DatasetFormatError(f"Fichier manquant : {path.name}")
     with path.open(encoding="utf-8", newline="") as source:
         reader = csv.DictReader(source)
-        missing = [column for column in columns if column not in (reader.fieldnames or ())]
+        present = set(reader.fieldnames or ())
+        missing = [column for column in columns if column not in present | set(defaults)]
         if missing:
             raise DatasetFormatError(f"{path.name} : colonnes manquantes : {', '.join(missing)}")
-        return [dict(row) for row in reader]
+        rows = []
+        for row in reader:
+            values = dict(row)
+            for column, value in defaults.items():
+                if column not in present:
+                    values[column] = value
+            rows.append(values)
+        return rows
 
 
 def write_manifest(folder: Path, manifest: Mapping[str, Any]) -> None:

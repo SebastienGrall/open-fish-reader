@@ -48,6 +48,8 @@ class BoxGeometry:
     y: float
     width: float
     height: float
+    # drawn (tracé) ou counter_detector (zone du détecteur validée).
+    geometry_origin: str = "drawn"
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,6 +66,7 @@ class AnnotationBox:
     frame_width: int
     frame_height: int
     source: str
+    geometry_origin: str = "drawn"
 
 
 @dataclass(frozen=True, slots=True)

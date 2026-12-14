@@ -93,6 +93,10 @@ _GUIDE_HTML = """
       rectangle autour de l'objet (Échap pour annuler).</li>
   <li>Choisissez la classe (taxon ou objet non poisson : bulles, feuilles, branches…) et le
       sens de déplacement (touches <b>+</b>, <b>−</b>, <b>0</b>, puis Entrée).</li>
+  <li>Si la vidéo a une trace de détection (Counter 1.2.0 et plus), les zones détectées
+      sont encadrées en pointillés bleus : un clic droit dans une zone propose
+      <b>Annoter la zone détectée…</b>, plus rapide que le tracé. L'affichage des zones se
+      règle dans le même menu.</li>
   <li>Sur une image annotée, entourez <b>tous</b> les objets présents.</li>
   <li>Cochez si besoin les <b>Conditions de la séquence</b> (bullage, luminosité, turbidité).</li>
   <li>Terminez par <b>Terminer la séquence</b> (avec poisson, sans poisson ou présence

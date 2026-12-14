@@ -150,9 +150,9 @@ def test_context_menu_reflects_sequence_state(qtbot, annotation_database) -> Non
     controller.set_current_part(part)
     controller.set_current_frame(DecodedFrame(image, 3, None, 150, start))
 
-    video_widget.context_menu_requested.emit(QPoint(0, 0), None)
+    video_widget.context_menu_requested.emit(QPoint(0, 0), None, None)
     AnnotationService().complete_event(annotation_database, 1)
-    video_widget.context_menu_requested.emit(QPoint(0, 0), None)
+    video_widget.context_menu_requested.emit(QPoint(0, 0), None, None)
 
     assert paused
     before, after = shown

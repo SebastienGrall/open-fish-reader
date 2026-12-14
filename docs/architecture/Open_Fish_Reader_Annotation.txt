@@ -209,6 +209,8 @@ puis renomme (aucun jeu incomplet en cas d'erreur ou d'annulation).
                    poisson), sens visuel et migratoire, coordonnees en
                    pixels et normalisees (centre/largeur/hauteur, type
                    YOLO), chemin de l'image PNG extraite
+                   ; geometry_origin : drawn (trace) ou counter_detector
+                   (zone du .motion.json validee par l'operateur)
   images/          image annotee de chaque rectangle (PTS puis index)
   videos/          copie des videos (option, utile pour les modeles
                    temporels et le reentrainement)
