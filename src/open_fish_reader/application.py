@@ -12,6 +12,7 @@ from .core.paths import ensure_app_directories
 from .core.resources import resource_path
 from .core.theme_manager import ThemeManager
 from .ui.main_window import MainWindow
+from .ui.screen_fit import ScreenFitFilter
 from .version import APP_NAME, APP_VERSION, ORGANIZATION_NAME
 
 
@@ -25,6 +26,10 @@ def main() -> int:
     app.setApplicationName(APP_NAME)
     app.setApplicationVersion(APP_VERSION)
     app.setOrganizationName(ORGANIZATION_NAME)
+
+    # Petites résolutions : chaque fenêtre est ramenée dans l'écran à son ouverture.
+    screen_fit_filter = ScreenFitFilter(app)
+    app.installEventFilter(screen_fit_filter)
 
     theme_manager = ThemeManager(app)
 

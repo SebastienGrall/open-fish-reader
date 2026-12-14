@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QPushButton,
+    QScrollArea,
     QSlider,
     QSpinBox,
     QVBoxLayout,
@@ -131,7 +132,7 @@ class ImageAdjustmentDialog(QDialog):
         self._updating = False
 
         self.preview = VideoWidget()
-        self.preview.setMinimumSize(420, 240)
+        self.preview.setMinimumSize(320, 160)
         self.preview.box_drawn.connect(self._zone_drawn)
 
         self.enabled_check = QCheckBox("Appliquer les réglages à l'affichage")
@@ -173,12 +174,24 @@ class ImageAdjustmentDialog(QDialog):
         reset.clicked.connect(self._reset)
         buttons.rejected.connect(self.close)
 
+        # Réglages défilants : la fenêtre tient sur un petit écran (ex. 1366×768).
+        controls = QWidget()
+        controls_layout = QVBoxLayout(controls)
+        controls_layout.setContentsMargins(0, 0, 0, 0)
+        controls_layout.addWidget(self.enabled_check)
+        controls_layout.addWidget(global_box)
+        controls_layout.addWidget(self.local_box)
+        controls_layout.addWidget(note)
+        controls_layout.addStretch()
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setWidget(controls)
+        scroll.setMinimumHeight(180)
+
         layout = QVBoxLayout(self)
-        layout.addWidget(self.preview, stretch=1)
-        layout.addWidget(self.enabled_check)
-        layout.addWidget(global_box)
-        layout.addWidget(self.local_box)
-        layout.addWidget(note)
+        layout.addWidget(self.preview, stretch=3)
+        layout.addWidget(scroll, stretch=2)
         layout.addWidget(buttons)
         self.resize(640, 820)
 
