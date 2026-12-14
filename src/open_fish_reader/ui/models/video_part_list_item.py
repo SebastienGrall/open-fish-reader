@@ -35,6 +35,15 @@ class AnnotationState(StrEnum):
         )
 
 
+class AnalysisState(StrEnum):
+    """Résultat de la dernière analyse (rejeu de la détection) de l'événement."""
+
+    NOT_RUN = "not_run"
+    KEPT = "kept"
+    DISCARDED = "discarded"
+    NO_TRACE = "no_trace"
+
+
 def annotation_state_from(status: str | None, contains_fish: bool | None) -> AnnotationState:
     if status is None:
         return AnnotationState.NONE
@@ -70,6 +79,7 @@ class VideoPartListItem:
     observation_count: int = 0
     error_message: str | None = None
     annotation_state: AnnotationState = AnnotationState.NONE
+    analysis_state: AnalysisState = AnalysisState.NOT_RUN
 
     @classmethod
     def from_indexed_part(

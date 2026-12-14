@@ -101,7 +101,9 @@ def test_blob_fields_order_and_scaling() -> None:
         frames=[{"frame_index": 5, "event_frame_index": 5, "blobs": [[99, 10, 20, 30, 40]]}],
     )
     (blob,) = parse_motion_trace(data, Path("t.motion.json"), 640, 540).blobs_at(5)
-    assert (blob.x, blob.y, blob.width, blob.height, blob.area) == (20, 40, 60, 80, 99)
+    assert (blob.x, blob.y, blob.width, blob.height) == (20, 40, 60, 80)
+    assert blob.area == 99 * 4  # surface ramenée à l'échelle de la vidéo
+    assert blob.center == (50, 80)  # pas de cx, cy : centre du rectangle
 
 
 @pytest.mark.parametrize(

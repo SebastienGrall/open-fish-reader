@@ -34,6 +34,22 @@ class DetectionBlob:
     width: float
     height: float
     area: float | None = None
+    # Barycentre de la zone (cx, cy de la trace), sinon centre du rectangle.
+    cx: float | None = None
+    cy: float | None = None
+
+    @property
+    def center(self) -> tuple[float, float]:
+        if self.cx is not None and self.cy is not None:
+            return self.cx, self.cy
+        return self.x + self.width / 2, self.y + self.height / 2
+
+    @property
+    def fill_ratio(self) -> float | None:
+        """Part du rectangle occupée par la zone (compacité approchée), entre 0 et 1."""
+        if self.area is None or self.width <= 0 or self.height <= 0:
+            return None
+        return min(1.0, self.area / (self.width * self.height))
 
     def contains(self, x: float, y: float) -> bool:
         return self.x <= x <= self.x + self.width and self.y <= y <= self.y + self.height
@@ -182,7 +198,9 @@ def _parse_blob(
         y = float(raw[positions["y"]]) * scale_y
         blob_width = float(raw[positions["width"]]) * scale_x
         blob_height = float(raw[positions["height"]]) * scale_y
-        area = float(raw[positions["area"]]) if "area" in positions else None
+        area = float(raw[positions["area"]]) * scale_x * scale_y if "area" in positions else None
+        cx = float(raw[positions["cx"]]) * scale_x if "cx" in positions else None
+        cy = float(raw[positions["cy"]]) * scale_y if "cy" in positions else None
     except (IndexError, TypeError, ValueError):
         return None
     # Ramené dans l'image (les contraintes des rectangles annotés l'exigent).
@@ -192,7 +210,7 @@ def _parse_blob(
     blob_height = min(blob_height, height - y)
     if blob_width <= 0 or blob_height <= 0:
         return None
-    return DetectionBlob(x, y, blob_width, blob_height, area)
+    return DetectionBlob(x, y, blob_width, blob_height, area, cx, cy)
 
 
 def _optional_int(value: object) -> int | None:

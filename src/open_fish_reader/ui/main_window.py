@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import logging
 import math
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import (
+    QRectF,
     QSettings,
     Qt,
     QThread,
@@ -54,6 +56,7 @@ from ..datasets.dataset_exporter import (
     DatasetExporter,
     DatasetExportResult,
 )
+from ..domain.image_zone import EXCLUSION, REGION_OF_INTEREST, ImageZone, zones_at
 from ..domain.indexed_video_part import IndexedVideoPart
 from ..services.database_backup_service import (
     DatabaseBackupService,
@@ -61,6 +64,7 @@ from ..services.database_backup_service import (
 from ..services.database_information_service import (
     DatabaseInformationService,
 )
+from ..services.image_zone_service import ImageZoneService
 from ..services.media_export_service import (
     MediaExportService,
 )
@@ -75,6 +79,11 @@ from ..services.quick_observation_taxon_service import (
 from ..services.review_time_tracker import ReviewTimeTracker, format_duration
 from ..services.review_tracking_service import ReviewTrackingService
 from ..services.station_service import OpenedStation, StationService
+from ..services.trace_replay_service import (
+    ReplayRun,
+    TraceReplayCancelledError,
+    TraceReplayService,
+)
 from ..services.video_part_status_service import VideoPartStatusService
 from ..version import APP_NAME, APP_VERSION
 from ..video.cache_policy import decide_full_cache
@@ -84,6 +93,7 @@ from .controllers.annotation_controller import AnnotationController
 from .dialogs.about_dialog import AboutDialog
 from .dialogs.dataset_dialogs import DatasetAggregationDialog, DatasetExportDialog
 from .dialogs.day_selection_dialog import DaySelectionDialog
+from .dialogs.image_zone_dialogs import ImageZonesDialog
 from .dialogs.indexing_progress_dialog import IndexingProgressDialog
 from .dialogs.keyboard_shortcuts_dialog import (
     KeyboardShortcutsDialog,
@@ -100,6 +110,12 @@ from .dialogs.size_calibration_dialog import (
 )
 from .dialogs.station_orientation_dialog import StationOrientationDialog
 from .dialogs.taxon_configuration_dialog import TaxonConfigurationDialog
+from .dialogs.trace_replay_dialogs import (
+    SCOPE_DAY,
+    SCOPE_SEQUENCE,
+    TraceReplayResultsDialog,
+    TraceReplaySettingsDialog,
+)
 from .dialogs.user_guide_dialog import (
     UserGuideDialog,
 )
@@ -121,6 +137,8 @@ from .workers.persistent_video_worker import PersistentVideoWorker
 
 logger = logging.getLogger(__name__)
 
+SETTINGS_CROP_TO_REGION = "display/crop_to_region"
+
 
 class MainWindow(QMainWindow):
     def __init__(self) -> None:
@@ -140,6 +158,11 @@ class MainWindow(QMainWindow):
         self._settings = QSettings()
         self._operator_settings = OperatorSettings(self._settings)
         self._review_service = ReviewTrackingService()
+        self._replay_service = TraceReplayService()
+        self._replay_run: ReplayRun | None = None
+        self._replay_dialog: TraceReplayResultsDialog | None = None
+        self._image_zone_service = ImageZoneService()
+        self._image_zones: list[ImageZone] = []
         self._review_tracker = ReviewTimeTracker()
         self._review_session_id: int | None = None
         self._review_day_id: int | None = None
@@ -327,6 +350,22 @@ class MainWindow(QMainWindow):
             self._show_review_statistics,
         )
 
+        analysis_button = QToolButton(self)
+        analysis_button.setText("Analyse")
+        analysis_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        analysis_menu = QMenu(analysis_button)
+        analysis_menu.addAction("Rejouer la détection…", self._run_trace_replay)
+        self._replay_summary_action = analysis_menu.addAction(
+            "Revoir le dernier bilan…", self._show_replay_results
+        )
+        self._replay_clear_action = analysis_menu.addAction(
+            "Effacer le résultat de l'analyse", self._clear_trace_replay
+        )
+        self._replay_summary_action.setEnabled(False)
+        self._replay_clear_action.setEnabled(False)
+        analysis_button.setMenu(analysis_menu)
+        toolbar.addWidget(analysis_button)
+
         dataset_button = QToolButton(self)
         dataset_button.setText("Jeux de données")
         dataset_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
@@ -362,6 +401,23 @@ class MainWindow(QMainWindow):
             "Orientation de la station…",
             self._open_station_orientation,
         )
+
+        configuration_menu.addAction(
+            "Zone utile de l'image (rognage)…",
+            lambda: self._open_image_zones(REGION_OF_INTEREST),
+        )
+
+        configuration_menu.addAction(
+            "Zones d'exclusion de l'analyse…",
+            lambda: self._open_image_zones(EXCLUSION),
+        )
+
+        self._crop_action = configuration_menu.addAction("Recadrer l'affichage sur la zone utile")
+        self._crop_action.setCheckable(True)
+        self._crop_action.setChecked(
+            str(self._settings.value(SETTINGS_CROP_TO_REGION, "true")).lower() == "true"
+        )
+        self._crop_action.toggled.connect(self._crop_toggled)
 
         configuration_menu.addAction(
             "Opérateur du dépouillement…",
@@ -481,9 +537,11 @@ class MainWindow(QMainWindow):
             opened_station.station_id,
         )
         self._reload_quick_observation_taxa()
+        self._clear_trace_replay()
         self._video_parts = []
         self._current_part_index = -1
         self._current_day_folder = None
+        self._reload_image_zones()
         self.reader_widget.export_button.setEnabled(False)
         self.reader_widget.station_label.setText(f"Station : {opened_station.station.name}")
         self.reader_widget.day_label.setText("Journée : -")
@@ -566,6 +624,8 @@ class MainWindow(QMainWindow):
             day_folder.name,
         )
         self.video_part_panel.set_parts(self._video_parts)
+        if self._replay_run is not None:
+            self.video_part_panel.set_analysis_states(self._replay_run.outcome_by_event())
         self._current_part_index = -1
         state = (
             "Journée inchangée, index SQLite réutilisé."
@@ -688,6 +748,7 @@ class MainWindow(QMainWindow):
         self.video_part_panel.mark_in_progress(index)
         part = self._video_parts[index]
         self._annotation_controller.set_current_part(part)
+        self._apply_view_region()
         if self._opened_station is not None:
             self._video_part_status_service.mark_opened(
                 self._opened_station.database_path,
@@ -1765,6 +1826,208 @@ class MainWindow(QMainWindow):
         self._task_thread = None
         self._task_worker = None
         self._task_on_completed = None
+
+    # ------------------------------------------------------------------
+    # Analyse : rejeu de la détection à partir des traces du Counter
+    # ------------------------------------------------------------------
+
+    # ------------------------------------------------------------------
+    # Zones de l'image : zone utile (rognage) et zones d'exclusion
+    # ------------------------------------------------------------------
+
+    def _reload_image_zones(self) -> None:
+        self._image_zones = []
+        if self._opened_station is not None:
+            try:
+                self._image_zones = self._image_zone_service.list_for_station(
+                    self._opened_station.database_path, self._opened_station.station_id
+                )
+            except Exception:
+                logger.exception("Lecture des zones de l'image impossible")
+        self._apply_view_region()
+
+    def _apply_view_region(self) -> None:
+        video_widget = self.reader_widget.video_widget
+        part = self._current_indexed_part()
+        if part is None or not self._crop_action.isChecked():
+            video_widget.set_view_region(None)
+            return
+        region, _exclusions = zones_at(self._image_zones, part.video_start_time)
+        if region is None:
+            video_widget.set_view_region(None)
+            return
+        video_widget.set_view_region(QRectF(*region.scaled_to(part.frame_width, part.frame_height)))
+
+    @Slot(bool)
+    def _crop_toggled(self, checked: bool) -> None:
+        self._settings.setValue(SETTINGS_CROP_TO_REGION, "true" if checked else "false")
+        self._apply_view_region()
+
+    def _open_image_zones(self, kind: str) -> None:
+        if self._opened_station is None:
+            QMessageBox.information(self, "Aucune station", "Ouvrez d'abord une station.")
+            return
+        self._playback.pause()
+        part = self._current_indexed_part()
+        frame = self._displayed_frame
+        image = frame.image if frame is not None else None
+        frame_size = (part.frame_width, part.frame_height) if part is not None else None
+        if image is not None and frame_size is None:
+            frame_size = (image.width(), image.height())
+        moment = (
+            frame.absolute_timestamp
+            if frame is not None
+            else (part.video_start_time if part is not None else None)
+        )
+        dialog = ImageZonesDialog(
+            kind=kind,
+            database_path=self._opened_station.database_path,
+            station_id=self._opened_station.station_id,
+            image=image,
+            frame_size=frame_size,
+            reference_moment=moment,
+            parent=self,
+        )
+        dialog.zones_changed.connect(self._reload_image_zones)
+        dialog.exec()
+
+    def _current_indexed_part(self) -> IndexedVideoPart | None:
+        if 0 <= self._current_part_index < len(self._video_parts):
+            return self._video_parts[self._current_part_index]
+        return None
+
+    @Slot()
+    def _run_trace_replay(self) -> None:
+        if self._opened_station is None:
+            QMessageBox.information(self, "Aucune station", "Ouvrez d'abord une station.")
+            return
+        if self._task_thread is not None:
+            return
+        self._playback.pause()
+        station = self._opened_station
+        day_dates = self._replay_service.indexed_days(station.database_path)
+        current_day = self._current_day_folder.name if self._current_day_folder else None
+        part = self._current_indexed_part()
+        reference_day = current_day or (day_dates[-1] if day_dates else None)
+        calibration = None
+        if reference_day is not None:
+            reference = datetime.fromisoformat(f"{reference_day}T12:00:00").astimezone()
+            calibration = SizeCalibrationRepository(station.connection).find_for_timestamp(
+                station.station_id, reference
+            )
+        dialog = TraceReplaySettingsDialog(
+            day_dates=day_dates,
+            current_day=current_day if self._video_parts else None,
+            current_sequence=part.source_event_id if part else None,
+            calibration=calibration,
+            calibration_date=reference_day,
+            fps=part.recording_fps if part else 20.0,
+            region_count=sum(zone.kind == REGION_OF_INTEREST for zone in self._image_zones),
+            exclusion_count=sum(zone.kind == EXCLUSION for zone in self._image_zones),
+            parent=self,
+        )
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        settings = dialog.replay_settings()
+        scope = dialog.scope()
+        event_ids = None
+        if scope == SCOPE_SEQUENCE and part is not None and current_day is not None:
+            days, event_ids = [current_day], {part.event_id}
+        elif scope == SCOPE_DAY and current_day is not None:
+            days = [current_day]
+        else:
+            days = dialog.selected_days()
+        database_path = station.database_path
+        source_folder = station.station.source_folder
+        service = self._replay_service
+        zones = list(self._image_zones)
+        use_region = dialog.use_region()
+        use_exclusions = dialog.use_exclusions()
+
+        def task(progress, is_cancelled):
+            return service.run(
+                database_path,
+                source_folder,
+                days,
+                settings,
+                progress,
+                is_cancelled,
+                event_ids,
+                zones=zones,
+                use_region=use_region,
+                use_exclusions=use_exclusions,
+            )
+
+        self._run_background_task(
+            "Analyse de la détection",
+            task,
+            (TraceReplayCancelledError,),
+            self._trace_replay_completed,
+        )
+
+    def _trace_replay_completed(self, run: ReplayRun) -> None:
+        self._replay_run = run
+        self._replay_summary_action.setEnabled(True)
+        self._replay_clear_action.setEnabled(True)
+        self.video_part_panel.set_analysis_states(run.outcome_by_event())
+        summary = run.summary
+        self.statusBar().showMessage(
+            f"Analyse : {summary.discarded} séquence(s) écartée(s) sur {summary.analysed} "
+            f"analysée(s), {summary.fish_lost} avec poisson connu."
+        )
+        self._show_replay_results()
+
+    @Slot()
+    def _show_replay_results(self) -> None:
+        if self._replay_run is None:
+            return
+        if self._replay_dialog is not None:
+            self._replay_dialog.close()
+        dialog = TraceReplayResultsDialog(self._replay_run, self)
+        dialog.sequence_requested.connect(self._open_replayed_sequence)
+        dialog.show_discarded_requested.connect(self._filter_discarded_sequences)
+        self._replay_dialog = dialog
+        dialog.show()
+
+    @Slot()
+    def _clear_trace_replay(self) -> None:
+        self._replay_run = None
+        if self._replay_dialog is not None:
+            self._replay_dialog.close()
+            self._replay_dialog = None
+        self._replay_summary_action.setEnabled(False)
+        self._replay_clear_action.setEnabled(False)
+        self.video_part_panel.set_analysis_states({})
+        state = self.video_part_panel.filter_state
+        if state.analysis != "all":
+            self.video_part_panel.set_filter_state(replace(state, analysis="all"))
+
+    @Slot(str, int)
+    def _open_replayed_sequence(self, day_date: str, event_id: int) -> None:
+        current_day = self._current_day_folder.name if self._current_day_folder else None
+        if day_date != current_day:
+            QMessageBox.information(
+                self,
+                "Autre journée",
+                f"Cette séquence est du {day_date} : ouvrez cette journée pour l'afficher.",
+            )
+            return
+        row = next(
+            (index for index, part in enumerate(self._video_parts) if part.event_id == event_id),
+            None,
+        )
+        if row is None:
+            return
+        if not self.video_part_panel.is_row_visible(row):
+            self.video_part_panel.set_filter_state(type(self.video_part_panel.filter_state)())
+        self._open_part(row)
+
+    @Slot()
+    def _filter_discarded_sequences(self) -> None:
+        state = self.video_part_panel.filter_state
+        self.video_part_panel.set_filter_state(replace(state, analysis="discarded"))
+        if self._video_parts and not self.video_part_panel.visible_count():
+            self.statusBar().showMessage("Aucune séquence écartée dans la journée ouverte.")
 
     # ------------------------------------------------------------------
     # Opérateur, temps de dépouillement et journée traitée

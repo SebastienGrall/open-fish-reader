@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from dataclasses import replace
+
 from PySide6.QtCore import QModelIndex, Qt, Signal
 from PySide6.QtGui import QAction, QActionGroup
 from PySide6.QtWidgets import (
@@ -16,12 +18,14 @@ from PySide6.QtWidgets import (
 
 from ...domain.indexed_video_part import IndexedVideoPart
 from ..models.video_part_filter import (
+    ANALYSIS_FILTERS,
     ANNOTATION_FILTERS,
     REVIEW_FILTERS,
     VideoPartFilterProxyModel,
     VideoPartFilterState,
 )
 from ..models.video_part_list_item import (
+    AnalysisState,
     VideoPartListItem,
     VideoPartStatus,
     annotation_state_from,
@@ -139,6 +143,13 @@ class VideoPartPanel(QWidget):
         status = VideoPartStatus.OBSERVED if count > 0 else VideoPartStatus.READ
         self.model.update_status(row, status, observation_count=count)
 
+    def set_analysis_states(self, states: dict[int, str]) -> None:
+        """Résultats de la dernière analyse, par identifiant d'événement."""
+        self.model.set_analysis_states(
+            {event_id: AnalysisState(value) for event_id, value in states.items()}
+        )
+        self._update_summary()
+
     def set_event_annotation(
         self, event_id: int, status: str | None, contains_fish: bool | None
     ) -> None:
@@ -188,6 +199,7 @@ class VideoPartPanel(QWidget):
         for section, title, options in (
             ("review", "Dépouillement", REVIEW_FILTERS),
             ("annotation", "Annotation", ANNOTATION_FILTERS),
+            ("analysis", "Analyse (rejeu de la détection)", ANALYSIS_FILTERS),
         ):
             menu.addSection(title)
             group = QActionGroup(menu)
@@ -212,18 +224,12 @@ class VideoPartPanel(QWidget):
         return menu
 
     def _filter_chosen(self, section: str, code: str) -> None:
-        current = self.proxy.state
-        if section == "review":
-            state = VideoPartFilterState(review=code, annotation=current.annotation)
-        else:
-            state = VideoPartFilterState(review=current.review, annotation=code)
-        self.set_filter_state(state)
+        self.set_filter_state(replace(self.proxy.state, **{section: code}))
 
     def _sync_filter_menu(self) -> None:
         state = self.proxy.state
         for (section, code), action in self._filter_actions.items():
-            selected = state.review if section == "review" else state.annotation
-            action.setChecked(code == selected)
+            action.setChecked(code == getattr(state, section))
         count = state.active_count
         self.filter_button.setText(f"Filtres ({count})" if count else "Filtres")
         self.filter_button.setStyleSheet("font-weight: 600;" if count else "")

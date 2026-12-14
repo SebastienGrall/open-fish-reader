@@ -32,6 +32,17 @@ Paquet `src/open_fish_reader/` (PySide6 + PyAV + SQLite), lancé par
 - `video/motion_trace.py` : lecture des traces `.motion.json` du Counter ;
   zones affichées et proposées au clic droit par le contrôleur d'annotation
   (`annotation_boxes.geometry_origin`, base v11).
+- `analysis/trace_replay.py` (sans Qt) + `services/trace_replay_service.py` :
+  rejeu de la détection à partir des traces (filtres de zones, persistance,
+  bilan des poissons perdus) ; menu « Analyse », filtre « Analyse » de la
+  liste. Résultats gardés en mémoire (dernière analyse), pas en base.
+- Zones de l'image (table v12 `station_image_zones`, `domain/image_zone.py`) :
+  zone utile (rognage, une seule par période) et zones d'exclusion, par station
+  avec période `valid_from` / `valid_to` (fin exclusive, NULL = sans fin), en
+  pixels d'une image de référence ramenés aux dimensions de chaque vidéo
+  (`scaled_to`). Menu Configuration (`ui/dialogs/image_zone_dialogs.py`) ;
+  la zone utile recadre l'affichage (`VideoWidget.set_view_region`, QSettings
+  `display/crop_to_region`) et les deux filtrent le rejeu (centre des objets).
 - Suivi du dépouillement (tables v10) : opérateur (QSettings
   `review/operator`), sessions de temps actif (`services/review_time_tracker.py`,
   horloge injectable), journées traitées.

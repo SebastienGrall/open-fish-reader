@@ -4,7 +4,12 @@ from dataclasses import dataclass
 
 from PySide6.QtCore import QModelIndex, QSortFilterProxyModel
 
-from .video_part_list_item import AnnotationState, VideoPartListItem, VideoPartStatus
+from .video_part_list_item import (
+    AnalysisState,
+    AnnotationState,
+    VideoPartListItem,
+    VideoPartStatus,
+)
 from .video_part_list_model import VideoPartRoles
 
 # Chaque critère est un choix unique. "all" désactive le critère.
@@ -27,6 +32,19 @@ ANNOTATION_FILTERS: dict[str, str] = {
     "with_fish": "Terminées avec poisson",
     "without_fish": "Terminées sans poisson",
     "uncertain": "Présence de poisson incertaine",
+}
+
+ANALYSIS_FILTERS: dict[str, str] = {
+    "all": "Toutes",
+    "kept": "Conservées par l'analyse",
+    "discarded": "Écartées par l'analyse",
+    "no_trace": "Sans trace de détection",
+}
+
+_ANALYSIS_STATES: dict[str, set[AnalysisState]] = {
+    "kept": {AnalysisState.KEPT},
+    "discarded": {AnalysisState.DISCARDED},
+    "no_trace": {AnalysisState.NO_TRACE},
 }
 
 _REVIEW_STATUSES: dict[str, set[VideoPartStatus]] = {
@@ -62,16 +80,19 @@ class VideoPartFilterState:
 
     review: str = "all"
     annotation: str = "all"
+    analysis: str = "all"
 
     def __post_init__(self) -> None:
         if self.review not in REVIEW_FILTERS:
             raise ValueError(f"Filtre de dépouillement inconnu : {self.review}")
         if self.annotation not in ANNOTATION_FILTERS:
             raise ValueError(f"Filtre d'annotation inconnu : {self.annotation}")
+        if self.analysis not in ANALYSIS_FILTERS:
+            raise ValueError(f"Filtre d'analyse inconnu : {self.analysis}")
 
     @property
     def active_count(self) -> int:
-        return sum(1 for value in (self.review, self.annotation) if value != "all")
+        return sum(1 for value in (self.review, self.annotation, self.analysis) if value != "all")
 
     @property
     def is_active(self) -> bool:
@@ -80,9 +101,13 @@ class VideoPartFilterState:
     def matches(self, item: VideoPartListItem) -> bool:
         if self.review != "all" and item.status not in _REVIEW_STATUSES[self.review]:
             return False
-        return not (
+        if (
             self.annotation != "all"
             and item.annotation_state not in _ANNOTATION_STATES[self.annotation]
+        ):
+            return False
+        return not (
+            self.analysis != "all" and item.analysis_state not in _ANALYSIS_STATES[self.analysis]
         )
 
 

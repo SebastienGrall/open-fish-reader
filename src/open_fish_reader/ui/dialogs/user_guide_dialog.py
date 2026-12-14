@@ -106,6 +106,36 @@ _GUIDE_HTML = """
       postes.</li>
 </ol>
 
+<h2>Analyse : rejouer la détection</h2>
+<ul>
+  <li><b>Analyse &gt; Rejouer la détection…</b> refiltre les zones enregistrées par le Counter
+      (traces de détection, Counter 1.2.0 et plus) : surface, dimensions, compacité,
+      allongement et nombre d'images consécutives. L'équivalent en mm s'affiche d'après la
+      relation taille / pixels.</li>
+  <li>Portée : la séquence affichée, la journée ouverte ou plusieurs journées indexées.</li>
+  <li>Le bilan indique les séquences écartées et surtout les <b>poissons perdus</b> (séquences
+      avec passage saisi ou annotées avec poisson qui seraient écartées). Double-clic pour
+      revoir une séquence, export CSV possible.</li>
+  <li>Le filtre <b>Analyse</b> de la liste affiche les séquences conservées ou écartées.</li>
+  <li>Cases <b>Zones de l'image</b> : ignorer les objets dont le centre est hors de la zone
+      utile ou dans une zone d'exclusion (zones en vigueur au début de chaque séquence).</li>
+</ul>
+
+<h2>Zone utile et zones d'exclusion</h2>
+<ul>
+  <li><b>Configuration &gt; Zone utile de l'image (rognage)…</b> : cadre la vitre et masque les
+      bords inutiles. L'affichage est recadré sur cette zone (case
+      <b>Recadrer l'affichage sur la zone utile</b> pour revenir à l'image entière) et
+      l'analyse peut ignorer les objets situés en dehors. Une seule zone utile par période :
+      pour un nouveau cadrage, donnez une date de fin à l'ancien.</li>
+  <li><b>Configuration &gt; Zones d'exclusion de l'analyse…</b> : encadrez par exemple un objet
+      coincé devant la vitre ; l'analyse ignore les objets dont le centre y tombe. Plusieurs
+      zones possibles, chacune avec sa période.</li>
+  <li>Ouvrez une séquence avant d'ajouter une zone : le rectangle se trace sur l'image affichée
+      (bouton <b>Tracer le rectangle sur l'image</b>) ou se saisit en pixels. Les dates de début
+      et de fin sont incluses ; « Sans date de fin » laisse la zone en vigueur.</li>
+</ul>
+
 <h2>6. Exporter des médias</h2>
 <p>Le bouton <b>Exporter…</b> du lecteur permet d'exporter l'image affichée, la séquence vidéo complète, ou les deux. Le dossier racine est mémorisé et les fichiers peuvent être rangés automatiquement par taxon.</p>
 

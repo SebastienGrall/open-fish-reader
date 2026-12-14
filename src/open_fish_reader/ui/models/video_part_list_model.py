@@ -4,7 +4,19 @@ from dataclasses import replace
 
 from PySide6.QtCore import QAbstractListModel, QModelIndex, Qt
 
-from .video_part_list_item import AnnotationState, VideoPartListItem, VideoPartStatus
+from .video_part_list_item import (
+    AnalysisState,
+    AnnotationState,
+    VideoPartListItem,
+    VideoPartStatus,
+)
+
+ANALYSIS_STATE_LABELS = {
+    AnalysisState.NOT_RUN: "non analysée",
+    AnalysisState.KEPT: "conservée",
+    AnalysisState.DISCARDED: "écartée",
+    AnalysisState.NO_TRACE: "sans trace de détection",
+}
 
 ANNOTATION_STATE_LABELS = {
     AnnotationState.NONE: "non annotée",
@@ -102,6 +114,16 @@ class VideoPartListModel(QAbstractListModel):
         index = self.index(row, 0)
         self.dataChanged.emit(index, index, [])
 
+    def set_analysis_states(self, states: dict[int, AnalysisState]) -> None:
+        """Résultats d'analyse par événement ; les autres repassent à « non analysée »."""
+        for row, item in enumerate(self._items):
+            state = states.get(item.event_id, AnalysisState.NOT_RUN)
+            if item.analysis_state is state:
+                continue
+            self._items[row] = replace(item, analysis_state=state)
+            index = self.index(row, 0)
+            self.dataChanged.emit(index, index, [])
+
     def update_annotation_state(self, event_id: int, state: AnnotationState) -> None:
         """L'annotation porte sur l'événement : toutes ses parties changent."""
         for row, item in enumerate(self._items):
@@ -123,6 +145,8 @@ class VideoPartListModel(QAbstractListModel):
             f"Observations : {item.observation_count}",
             f"Annotation : {ANNOTATION_STATE_LABELS[item.annotation_state]}",
         ]
+        if item.analysis_state is not AnalysisState.NOT_RUN:
+            lines.append(f"Analyse : {ANALYSIS_STATE_LABELS[item.analysis_state]}")
         if item.error_message:
             lines.append(f"Erreur : {item.error_message}")
         return "\n".join(lines)

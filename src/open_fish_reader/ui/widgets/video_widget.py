@@ -56,6 +56,10 @@ class VideoWidget(QWidget):
         self._annotation_overlays: list[AnnotationOverlay] = []
         self._annotations_visible = True
         self._detection_boxes: list[QRectF] = []
+        # Zones d'image (zone utile, exclusions) : rectangle et couleur.
+        self._zone_overlays: list[tuple[QRectF, QColor]] = []
+        # Partie de l'image affichée (rognage), None : image entière.
+        self._view_region: QRectF | None = None
         self.setMinimumSize(0, 180)
         self.setStyleSheet("background-color: #111;")
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
@@ -103,6 +107,27 @@ class VideoWidget(QWidget):
 
     def set_annotation_overlays(self, overlays: list[AnnotationOverlay]) -> None:
         self._annotation_overlays = list(overlays)
+        self.update()
+
+    @property
+    def view_region(self) -> QRectF | None:
+        return QRectF(self._view_region) if self._view_region is not None else None
+
+    def set_view_region(self, region: QRectF | None) -> None:
+        """Affiche seulement cette partie de l'image (pixels image) ; None : image entière.
+
+        Les coordonnées émises (rectangles, mesures, clic droit) restent celles de
+        l'image entière.
+        """
+        if region is not None and (region.width() <= 0 or region.height() <= 0):
+            region = None
+        if region == self._view_region:
+            return
+        self._view_region = QRectF(region) if region is not None else None
+        self.update()
+
+    def set_zone_overlays(self, zones: list[tuple[QRectF, QColor]]) -> None:
+        self._zone_overlays = list(zones)
         self.update()
 
     @property
@@ -200,7 +225,10 @@ class VideoWidget(QWidget):
             painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "Aucune vidéo chargée")
             return
         target = self._image_target_rect()
-        painter.drawPixmap(target.toRect(), QPixmap.fromImage(self._image))
+        painter.drawPixmap(target, QPixmap.fromImage(self._image), self._source_rect())
+        painter.setClipRect(target)
+        if self._zone_overlays:
+            self._paint_zone_overlays(painter, target)
         if self._detection_boxes:
             self._paint_detection_boxes(painter, target)
         if self._annotations_visible and self._annotation_overlays:
@@ -304,12 +332,23 @@ class VideoWidget(QWidget):
                 return
         super().keyPressEvent(event)
 
-    def _image_target_rect(self) -> QRectF:
+    def _source_rect(self) -> QRectF:
+        """Partie de l'image affichée, en pixels image."""
         if self._image is None or self._image.isNull():
             return QRectF()
-        scale = min(self.width() / self._image.width(), self.height() / self._image.height())
-        width = self._image.width() * scale
-        height = self._image.height() * scale
+        full = QRectF(0, 0, self._image.width(), self._image.height())
+        if self._view_region is None:
+            return full
+        region = self._view_region.intersected(full)
+        return region if region.width() > 0 and region.height() > 0 else full
+
+    def _image_target_rect(self) -> QRectF:
+        source = self._source_rect()
+        if source.isEmpty():
+            return QRectF()
+        scale = min(self.width() / source.width(), self.height() / source.height())
+        width = source.width() * scale
+        height = source.height() * scale
         return QRectF((self.width() - width) / 2, (self.height() - height) / 2, width, height)
 
     def _widget_to_image(self, position: QPointF) -> QPointF | None:
@@ -318,25 +357,28 @@ class VideoWidget(QWidget):
         target = self._image_target_rect()
         if not target.contains(position):
             return None
-        x = (position.x() - target.left()) * self._image.width() / target.width()
-        y = (position.y() - target.top()) * self._image.height() / target.height()
+        source = self._source_rect()
+        x = source.left() + (position.x() - target.left()) * source.width() / target.width()
+        y = source.top() + (position.y() - target.top()) * source.height() / target.height()
         return QPointF(x, y)
 
     def _image_to_widget(self, point: QPointF, target: QRectF) -> QPointF:
         assert self._image is not None
+        source = self._source_rect()
         return QPointF(
-            target.left() + point.x() * target.width() / self._image.width(),
-            target.top() + point.y() * target.height() / self._image.height(),
+            target.left() + (point.x() - source.left()) * target.width() / source.width(),
+            target.top() + (point.y() - source.top()) * target.height() / source.height(),
         )
 
     def _clamped_widget_to_image(self, position: QPointF) -> QPointF:
         assert self._image is not None
         target = self._image_target_rect()
+        source = self._source_rect()
         x = min(max(position.x(), target.left()), target.right())
         y = min(max(position.y(), target.top()), target.bottom())
         return QPointF(
-            (x - target.left()) * self._image.width() / target.width(),
-            (y - target.top()) * self._image.height() / target.height(),
+            source.left() + (x - target.left()) * source.width() / target.width(),
+            source.top() + (y - target.top()) * source.height() / target.height(),
         )
 
     def _image_rect_to_widget(self, rect: QRectF, target: QRectF) -> QRectF:
@@ -344,6 +386,16 @@ class VideoWidget(QWidget):
             self._image_to_widget(rect.topLeft(), target),
             self._image_to_widget(rect.bottomRight(), target),
         )
+
+    def _paint_zone_overlays(self, painter: QPainter, target: QRectF) -> None:
+        painter.save()
+        for rect, color in self._zone_overlays:
+            fill = QColor(color)
+            fill.setAlpha(60)
+            painter.setBrush(fill)
+            painter.setPen(QPen(color, 2))
+            painter.drawRect(self._image_rect_to_widget(rect, target))
+        painter.restore()
 
     def _paint_detection_boxes(self, painter: QPainter, target: QRectF) -> None:
         pen = QPen(DETECTION_COLOR, 1, Qt.PenStyle.DashLine)
