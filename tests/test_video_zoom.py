@@ -107,3 +107,69 @@ def test_zoom_within_useful_zone_and_box_drawing(widget) -> None:
 
     widget.set_view_region(None)  # changement de cadrage : zoom remis à 1
     assert widget.zoom == 1.0
+
+
+def test_max_scale_limits_enlargement_of_small_videos(qapp) -> None:
+    from PySide6.QtCore import QPointF, QRectF
+    from PySide6.QtGui import QImage
+
+    from open_fish_reader.ui.widgets.video_widget import VideoWidget
+
+    widget = VideoWidget()
+    widget.resize(1000, 800)
+    image = QImage(256, 256, QImage.Format.Format_Grayscale8)
+    image.fill(0)
+    widget.set_image(image)
+    try:
+        assert widget._image_target_rect() == QRectF(100, 0, 800, 800)  # ajustée
+
+        widget.set_max_scale(2.0)  # 256 px affichés en 512 px, centrés
+        assert widget._image_target_rect() == QRectF(244, 144, 512, 512)
+        assert widget._widget_to_image(QPointF(500, 400)) == QPointF(128, 128)
+        assert widget._widget_to_image(QPointF(200, 400)) is None  # fond noir
+
+        # Le zoom agrandit le contenu sans changer la taille du cadre.
+        widget.zoom_at(2.0, QPointF(500, 400))
+        assert widget._image_target_rect() == QRectF(244, 144, 512, 512)
+        assert widget._source_rect().width() == 128
+
+        widget.set_max_scale(None)
+        assert widget._image_target_rect() == QRectF(100, 0, 800, 800)
+    finally:
+        widget.deleteLater()
+
+
+def test_max_scale_is_remembered_per_station(qapp) -> None:
+    from types import SimpleNamespace
+
+    from PySide6.QtCore import QSettings
+
+    from open_fish_reader.ui.main_window import MainWindow
+
+    previous = qapp.organizationName()
+    qapp.setOrganizationName("OFR-test-max-scale")
+    QSettings().clear()
+    window = MainWindow()
+    try:
+        video = window.reader_widget.video_widget
+        window._opened_station = SimpleNamespace(database_path="C:/bases/sysipap.sqlite3")
+        window._load_max_scale()
+        assert video.max_scale is None
+        window._max_scale_actions[2.0].trigger()
+        assert video.max_scale == 2.0
+
+        window._opened_station = SimpleNamespace(database_path="C:/bases/counter.sqlite3")
+        window._load_max_scale()  # autre station : réglage par défaut
+        assert video.max_scale is None
+        assert window._max_scale_actions[None].isChecked()
+
+        window._opened_station = SimpleNamespace(database_path="C:/bases/sysipap.sqlite3")
+        window._load_max_scale()
+        assert video.max_scale == 2.0
+        assert window._max_scale_actions[2.0].isChecked()
+    finally:
+        window._review_clock_timer.stop()
+        window._review_save_timer.stop()
+        window.deleteLater()
+        QSettings().clear()
+        qapp.setOrganizationName(previous)

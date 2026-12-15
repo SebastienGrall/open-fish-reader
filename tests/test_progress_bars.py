@@ -153,3 +153,26 @@ def test_seek_during_decoding_keeps_last_position(window, monkeypatch) -> None:
     window._persistent_frame_ready(3, object())  # affichage neutralisé dans le test
     assert playback.calls[-1] == ("seek", 45)
     assert window._pending_seek_index is None
+
+
+def test_play_available_again_after_end_of_day(window, monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from PySide6.QtGui import QImage
+
+    image = QImage(8, 8, QImage.Format.Format_Grayscale8)
+    image.fill(0)
+    window._video_parts = [SimpleNamespace(id=None, recording_fps=10.0)]
+    monkeypatch.setattr(window, "_frame_count", lambda: 20)
+    monkeypatch.setattr(window.video_part_panel, "next_visible_row", lambda index, step: None)
+    window._current_part_index = -1  # rien à marquer comme lu dans ce test
+    window._playback_sequence_finished()  # dernière séquence de la journée terminée
+    window._current_part_index = 0
+    assert not window.reader_widget.play_pause_button.isEnabled()
+
+    # Retour en arrière (flèche ou curseur) : image servie depuis la mémoire.
+    frame = SimpleNamespace(
+        image=image, frame_number=12, absolute_timestamp=datetime(2025, 5, 1, 12, 0)
+    )
+    window._show_decoded_frame(frame)
+    assert window.reader_widget.play_pause_button.isEnabled()

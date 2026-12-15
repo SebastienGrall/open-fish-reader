@@ -28,6 +28,11 @@ class IndexingProgressDialog(QDialog):
         layout.addWidget(self.cancel_button)
 
     def update_progress(self, current: int, total: int, file_name: str) -> None:
-        self.progress_bar.setRange(0, max(total, 1))
+        if total <= 0:
+            # Total encore inconnu : barre animée, message seul.
+            self.progress_bar.setRange(0, 0)
+            self.status_label.setText(file_name)
+            return
+        self.progress_bar.setRange(0, total)
         self.progress_bar.setValue(current)
         self.status_label.setText(f"{current}/{total}    {file_name}")

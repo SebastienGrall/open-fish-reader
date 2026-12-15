@@ -48,12 +48,23 @@ Paquet `src/open_fish_reader/` (PySide6 + PyAV + SQLite), lancé par
   `VideoWidget.set_image_adjustments` garde l'image d'origine pour les
   mesures et exports. Préférence QSettings par station
   (`display/image_adjustments/<nom du fichier de base>`), pas en base.
+  Agrandissement maximal de la vidéo par station (`VideoWidget.set_max_scale`,
+  QSettings `display/max_scale/<nom du fichier de base>`) pour les vidéos de
+  faible résolution ; lissage seulement quand l'image est agrandie.
 - Vidéo détachée (`ui/widgets/detached_video_window.py`) : le `ReaderWidget`
   passe dans une fenêtre fille (`Qt.Window`) et un `VideoPlaceholder` prend
   sa place dans le splitter. Les raccourcis doivent couvrir les deux
   fenêtres : `PlaybackKeyboardFilter(extra_windows_callback=…)`, les
   `QShortcut` + / 0 / - créés aussi sur la fenêtre détachée, et
   `MainWindow._handle_reader_key` pour les flèches et la vitesse.
+- Import Sysipap (`sysipap/`, sans Qt) : `snb_decoder.py` (fichiers SNB :
+  en-têtes chaînés + JPEG de base sans en-têtes, 256 × 256, tables standard,
+  DC remis à zéro à chaque rangée de blocs ; Huffman accéléré par tables numpy),
+  `ssm_reader.py` (comptages, image numérotée à partir de 1), `snb_importer.py`
+  (découpage par délai sans image, parties, MP4 + JSON `video_part` avec champ
+  `sysipap`, reprise, encodage en processus parallèles). Les points d'entrée
+  appellent `multiprocessing.freeze_support()` derrière `if __name__ == "__main__"`
+  (sinon les processus fils relancent l'interface). Bouton « Import Sysipap… ».
 - Suivi du dépouillement (tables v10) : opérateur (QSettings
   `review/operator`), sessions de temps actif (`services/review_time_tracker.py`,
   horloge injectable), journées traitées.

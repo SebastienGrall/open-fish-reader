@@ -13,6 +13,10 @@ from open_fish_reader.database.migration_v9 import (
     NON_FISH_CLASS_SEED,
     migrate_to_v9,
 )
+from open_fish_reader.database.migration_v13 import (
+    ANNOTATION_CONDITION_SEED_V13,
+    NON_FISH_CLASS_SEED_V13,
+)
 from open_fish_reader.database.repositories.annotation_repository import AnnotationRepository
 from open_fish_reader.domain.annotation import BoxGeometry
 
@@ -60,14 +64,19 @@ def test_fresh_database_contains_annotation_schema(connection: sqlite3.Connectio
     version = connection.execute(
         "SELECT database_schema_version FROM database_metadata WHERE id = 1"
     ).fetchone()[0]
-    assert version == DATABASE_SCHEMA_VERSION == 12
+    assert version == DATABASE_SCHEMA_VERSION == 13
 
     repository = AnnotationRepository(connection)
+    # Listes livrées en v9, complétées en v13 (salissures), dans l'ordre d'affichage.
+    non_fish = sorted(NON_FISH_CLASS_SEED + NON_FISH_CLASS_SEED_V13, key=lambda item: item[2])
+    conditions = sorted(
+        ANNOTATION_CONDITION_SEED + ANNOTATION_CONDITION_SEED_V13, key=lambda item: item[2]
+    )
     assert [item.code for item in repository.list_non_fish_classes()] == [
-        code for code, _label, _order in NON_FISH_CLASS_SEED
+        code for code, _, _ in non_fish
     ]
     assert [item.code for item in repository.list_conditions()] == [
-        code for code, _label, _order in ANNOTATION_CONDITION_SEED
+        code for code, _, _ in conditions
     ]
     assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
     assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
@@ -76,7 +85,7 @@ def test_fresh_database_contains_annotation_schema(connection: sqlite3.Connectio
 def test_migration_v9_is_idempotent(connection: sqlite3.Connection) -> None:
     migrate_to_v9(connection)
     count = connection.execute("SELECT COUNT(*) FROM annotation_non_fish_classes").fetchone()[0]
-    assert count == len(NON_FISH_CLASS_SEED)
+    assert count == len(NON_FISH_CLASS_SEED) + len(NON_FISH_CLASS_SEED_V13)
 
 
 def test_event_annotation_replaces_conditions(connection: sqlite3.Connection) -> None:
@@ -216,3 +225,16 @@ def test_annotated_event_cannot_be_deleted(connection: sqlite3.Connection) -> No
     connection.commit()
     with pytest.raises(sqlite3.IntegrityError):
         connection.execute("DELETE FROM video_parts WHERE event_id = 1")
+
+
+def test_migration_v13_adds_fouling_to_existing_database(connection: sqlite3.Connection) -> None:
+    from open_fish_reader.database.migration_v13 import migrate_to_v13
+
+    connection.execute("DELETE FROM annotation_conditions WHERE code = 'fouling'")
+    connection.execute("DELETE FROM annotation_non_fish_classes WHERE code = 'SALI'")
+    migrate_to_v13(connection)
+    migrate_to_v13(connection)  # idempotente
+    labels = {item.code: item.label for item in AnnotationRepository(connection).list_conditions()}
+    assert labels["fouling"] == "Salissures sur la vitre"
+    classes = [item.code for item in AnnotationRepository(connection).list_non_fish_classes()]
+    assert classes[-2:] == ["SALI", "AUT"]

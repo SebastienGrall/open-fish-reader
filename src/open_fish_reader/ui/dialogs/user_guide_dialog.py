@@ -67,6 +67,10 @@ _GUIDE_HTML = """
       avec la zone utile). <b>F11</b> la met en plein écran, <b>Échap</b> en sort. Les raccourcis
       (Espace, flèches, espèces, + / 0 / −) fonctionnent dans les deux fenêtres. Fermer la fenêtre
       vidéo ramène le lecteur ; position et écran sont mémorisés.</li>
+  <li><b>Configuration &gt; Agrandissement maximal de la vidéo</b> limite la taille de l'image
+      (taille réelle, ×1,5, ×2, ×3) pour les vidéos de faible résolution, qui pixellisent une
+      fois agrandies : l'image reste centrée sur fond noir. Réglage propre à chaque station.
+      Agrandie, l'image est lissée.</li>
   <li>Les informations de station, journée, fichier, image et horodatage sont affichées au-dessus de la vidéo.</li>
 </ul>
 
@@ -112,7 +116,7 @@ _GUIDE_HTML = """
       <b>Annoter la zone détectée…</b>, plus rapide que le tracé. L'affichage des zones se
       règle dans le même menu.</li>
   <li>Sur une image annotée, entourez <b>tous</b> les objets présents.</li>
-  <li>Cochez si besoin les <b>Conditions de la séquence</b> (bullage, luminosité, turbidité).</li>
+  <li>Cochez si besoin les <b>Conditions de la séquence</b> (bullage, luminosité, turbidité, salissures sur la vitre).</li>
   <li>Terminez par <b>Terminer la séquence</b> (avec poisson, sans poisson ou présence
       incertaine). Le bouton <b>Filtres</b> permet d'afficher les séquences à annoter.</li>
   <li><b>Jeux de données &gt; Exporter les annotations de la station…</b> produit un dossier
@@ -162,6 +166,29 @@ _GUIDE_HTML = """
       situés à l'intérieur de l'image.</li>
   <li>Seul l'affichage change : les vidéos, les mesures, les exports et les analyses utilisent
       l'image d'origine. Les réglages sont mémorisés pour chaque station.</li>
+</ul>
+
+<h2>Vidéos Sysipap (fichiers SNB)</h2>
+<ul>
+  <li><b>Import Sysipap…</b> (barre d'outils) convertit les enregistrements de l'ancien logiciel
+      Sysipap en station lisible par le Reader : une vidéo par séquence, avec l'heure exacte de
+      chaque image (heure légale du poste Sysipap). Les fichiers d'origine ne sont pas modifiés.</li>
+  <li>Une <b>séquence</b> s'arrête quand il n'y a plus d'image pendant le délai choisi (2 s par
+      défaut) ; les fichiers SNB se suivent, une séquence peut donc commencer dans un fichier et
+      finir dans le suivant. Les séquences longues sont coupées en parties.</li>
+  <li><b>Usage quotidien</b> : « Toutes les séquences de la période ». <b>Depuis le dernier
+      import</b> reprend là où le précédent s'est arrêté ; relancer un import ne refait pas ce qui
+      existe déjà. Une séquence encore en cours d'enregistrement est gardée pour l'import suivant.</li>
+  <li><b>Comptages SSM</b> (facultatif) : dossier des fichiers .SSM ou fichier de concaténation.
+      Les comptages sont rattachés aux vidéos (espèce, sens, longueur, image où aller) et listés
+      dans un tableau CSV du dossier <i>imports_sysipap</i> de la station. « Seulement les séquences
+      qui contiennent un comptage » permet de revoir des passages connus, par exemple pour
+      l'apprentissage. Les poissons mesurés pointent l'image où ils sont entiers ; pour les autres,
+      la saisie a pu être faite un peu après le passage (lecture accélérée).</li>
+  <li>La station créée s'ouvre ensuite comme une autre (<b>Ouvrir une station</b>). Pour ces
+      vidéos de petite taille, voir <b>Configuration &gt; Agrandissement maximal de la vidéo</b>.</li>
+  <li>Le décodage est fait en Python : compter environ 5 à 10 s par fichier SNB de 10 Mo,
+      selon le nombre de cœurs du poste.</li>
 </ul>
 
 <h2>6. Exporter des médias</h2>

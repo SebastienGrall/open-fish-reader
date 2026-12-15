@@ -76,6 +76,7 @@ TAXON_REFERENCE_SEED: tuple[tuple[int, str, str | None, str, str | None, str], .
     (38, "GOU", "5", "Goujon", "2113", "Gobio gobio"),
     (39, "GRE", "5", "Grémille", "2191", "Gymnocephalus cernua"),
     (40, "HOT", "5", "Hotu", "2104", "Chondrostoma nasus"),
+    (83, "IDE", "5", "Ide mélanote", "2121", "Leuciscus idus"),
     (41, "KOI", "5", "Carpe Koi", "2109", "Cyprinus carpio carpio"),
     (42, "LAM", "5", "Lamproie petromyzontidaee", "2009", "Petromyzontidae"),
     (43, "LOF", "5", "Loche Franche", "2071", "Barbatula barbatula"),

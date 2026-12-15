@@ -15,6 +15,8 @@ from PySide6.QtCore import (
     Slot,
 )
 from PySide6.QtGui import (
+    QAction,
+    QActionGroup,
     QCloseEvent,
     QIcon,
     QKeyEvent,
@@ -86,6 +88,14 @@ from ..services.trace_replay_service import (
     TraceReplayService,
 )
 from ..services.video_part_status_service import VideoPartStatusService
+from ..sysipap.snb_importer import (
+    SysipapImportCancelledError,
+    SysipapImporter,
+    SysipapImportOptions,
+    SysipapImportResult,
+    default_workers,
+)
+from ..sysipap.ssm_reader import read_ssm_files
 from ..version import APP_NAME, APP_VERSION
 from ..video.cache_policy import decide_full_cache
 from ..video.frame import DecodedFrame
@@ -112,6 +122,7 @@ from .dialogs.size_calibration_dialog import (
     SizeCalibrationDialog,
 )
 from .dialogs.station_orientation_dialog import StationOrientationDialog
+from .dialogs.sysipap_import_dialog import SysipapImportDialog, last_end_key
 from .dialogs.taxon_configuration_dialog import TaxonConfigurationDialog
 from .dialogs.trace_replay_dialogs import (
     SCOPE_DAY,
@@ -145,6 +156,14 @@ SETTINGS_CROP_TO_REGION = "display/crop_to_region"
 # Réglages d'affichage par station (suffixe : nom du fichier de la base).
 SETTINGS_IMAGE_ADJUSTMENTS = "display/image_adjustments/"
 SETTINGS_VIDEO_DETACHED = "display/video_detached"
+SETTINGS_MAX_SCALE = "display/max_scale/"
+MAX_SCALE_CHOICES = (
+    (None, "Ajustée à la fenêtre"),
+    (1.0, "Taille réelle (×1)"),
+    (1.5, "×1,5"),
+    (2.0, "×2"),
+    (3.0, "×3"),
+)
 
 
 class MainWindow(QMainWindow):
@@ -341,6 +360,7 @@ class MainWindow(QMainWindow):
         toolbar.setMovable(False)
         self.addToolBar(toolbar)
         toolbar.addAction("Ouvrir une station", self.open_station)
+        toolbar.addAction("Import Sysipap…", self._import_sysipap)
         self.day_action = toolbar.addAction("Choisir une journée", self.choose_day)
         self.day_action.setEnabled(False)
         toolbar.addSeparator()
@@ -428,6 +448,19 @@ class MainWindow(QMainWindow):
             "Réglages de l'image (luminosité, gamma)…",
             self._open_image_adjustments,
         )
+
+        scale_menu = configuration_menu.addMenu("Agrandissement maximal de la vidéo")
+        scale_group = QActionGroup(self)
+        scale_group.setExclusive(True)
+        self._max_scale_actions: dict[float | None, QAction] = {}
+        for value, label in MAX_SCALE_CHOICES:
+            action = scale_menu.addAction(label)
+            action.setCheckable(True)
+            action.setData(value)
+            scale_group.addAction(action)
+            action.triggered.connect(lambda _checked=False, v=value: self._set_max_scale(v))
+            self._max_scale_actions[value] = action
+        self._max_scale_actions[None].setChecked(True)
 
         self._detach_action = configuration_menu.addAction("Vidéo dans une fenêtre séparée")
         self._detach_action.setCheckable(True)
@@ -521,14 +554,16 @@ class MainWindow(QMainWindow):
         )
         if not selected_folder:
             return
+        self.open_station_folder(Path(selected_folder))
 
+    def open_station_folder(self, selected_folder: Path) -> None:
         logger.info(
             "Ouverture de station demandée : %s",
             selected_folder,
         )
 
         try:
-            opened_station = self._station_service.open_station(Path(selected_folder))
+            opened_station = self._station_service.open_station(selected_folder)
         except (OpenFishReaderError, OSError, ValueError) as error:
             logger.exception(
                 "Échec de l'ouverture de la station : %s",
@@ -560,6 +595,7 @@ class MainWindow(QMainWindow):
         self._current_day_folder = None
         self._reload_image_zones()
         self._load_image_adjustments()
+        self._load_max_scale()
         self.reader_widget.export_button.setEnabled(False)
         self.reader_widget.station_label.setText(f"Station : {opened_station.station.name}")
         self.reader_widget.day_label.setText("Journée : -")
@@ -946,6 +982,11 @@ class MainWindow(QMainWindow):
             self._video_parts[self._current_part_index].recording_fps,
         )
         self.reader_widget.timestamp_label.setText(f"Horodatage : {timestamp}")
+        # Après la fin de la journée, le bouton est désactivé : il redevient
+        # disponible dès qu'on revient sur une image (flèches, curseur).
+        self.reader_widget.play_pause_button.setEnabled(
+            frame_count > 1 and (not self._persistent_mode or self._persistent_buffer_ready)
+        )
         self.reader_widget.set_frame_navigation_enabled(
             has_previous_frame=(not self._playback.is_playing and frame.frame_number > 0),
             has_next_frame=(not self._playback.is_playing and frame.frame_number + 1 < frame_count),
@@ -1762,6 +1803,85 @@ class MainWindow(QMainWindow):
 
         dialog.exec()
 
+    def _import_sysipap(self) -> None:
+        """Convertit des fichiers SNB de Sysipap en station lisible par le Reader."""
+        if self._task_thread is not None:
+            return
+        dialog = SysipapImportDialog(self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        request = dialog.request()
+        self._playback.pause()
+
+        def task(progress, cancelled) -> SysipapImportResult:
+            counts = ()
+            if request.ssm_path is not None:
+                progress(0, 0, "Lecture des comptages SSM…")
+                counts = tuple(read_ssm_files([request.ssm_path])[0])
+            options = SysipapImportOptions(
+                snb_folder=request.snb_folder,
+                station_folder=request.station_folder,
+                station_name=request.station_name,
+                start=request.start,
+                end=request.end,
+                counts=counts,
+                counts_only=request.counts_only,
+                gap_seconds=request.gap_seconds,
+                max_part_seconds=request.max_part_seconds,
+                workers=default_workers(),
+            )
+            return SysipapImporter(options).run(progress, cancelled)
+
+        def completed(result: SysipapImportResult) -> None:
+            if not request.counts_only and result.last_time is not None:
+                # « Depuis le dernier import » repartira de la dernière image convertie.
+                self._settings.setValue(
+                    last_end_key(request.station_folder),
+                    result.last_time.strftime("%Y-%m-%dT%H:%M:%S"),
+                )
+            lines = [
+                (
+                    f"{result.sequences} séquence(s) : {result.parts_written} vidéo(s) créée(s), "
+                    f"{result.parts_existing + result.parts_updated} déjà présente(s)."
+                ),
+            ]
+            if result.first_time and result.last_time:
+                lines.append(
+                    f"Du {result.first_time:%d/%m/%Y %H:%M:%S} au {result.last_time:%d/%m/%Y %H:%M:%S}."
+                )
+            if result.counts_attached or result.counts_missing:
+                lines.append(
+                    f"Comptages SSM : {result.counts_attached} retrouvé(s) dans les vidéos, "
+                    f"{result.counts_missing} non retrouvé(s)."
+                )
+            if result.open_sequence_skipped:
+                lines.append(
+                    "La dernière séquence est peut-être encore en cours d'enregistrement : "
+                    "elle sera convertie au prochain import."
+                )
+            if result.damaged_records:
+                lines.append(f"{result.damaged_records} image(s) abîmée(s) ignorée(s).")
+            if result.report_path is not None:
+                lines += ["", f"Détail des comptages : {result.report_path}"]
+            if result.warnings:
+                lines += [
+                    "",
+                    f"{len(result.warnings)} avertissement(s), dont :",
+                    *result.warnings[:5],
+                ]
+            QMessageBox.information(self, "Import Sysipap terminé", "\n".join(lines))
+            if request.open_station and (
+                result.parts_written or result.parts_existing or result.parts_updated
+            ):
+                self.open_station_folder(request.station_folder)
+
+        self._run_background_task(
+            "Import Sysipap",
+            task,
+            (SysipapImportCancelledError,),
+            completed,
+        )
+
     def _export_dataset(self) -> None:
         if self._opened_station is None:
             QMessageBox.information(self, "Aucune station", "Ouvrez d'abord une station.")
@@ -2009,6 +2129,33 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
     # Réglages d'affichage : luminosité, contraste, gamma (global et zone)
     # ------------------------------------------------------------------
+
+    def _max_scale_key(self) -> str | None:
+        if self._opened_station is None:
+            return None
+        return f"{SETTINGS_MAX_SCALE}{Path(self._opened_station.database_path).stem}"
+
+    def _load_max_scale(self) -> None:
+        """Agrandissement maximal propre à la station (vidéos de résolutions différentes)."""
+        key = self._max_scale_key()
+        try:
+            value = float(self._settings.value(key)) if key and self._settings.value(key) else None
+        except (TypeError, ValueError):
+            value = None
+        if value not in self._max_scale_actions:
+            value = None
+        self._max_scale_actions[value].setChecked(True)
+        self.reader_widget.video_widget.set_max_scale(value)
+
+    def _set_max_scale(self, value: float | None) -> None:
+        self.reader_widget.video_widget.set_max_scale(value)
+        key = self._max_scale_key()
+        if key is None:
+            return
+        if value is None:
+            self._settings.remove(key)
+        else:
+            self._settings.setValue(key, str(value))
 
     def _image_adjustments_key(self) -> str | None:
         if self._opened_station is None:

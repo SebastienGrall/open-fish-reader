@@ -73,6 +73,7 @@ class VideoWidget(QWidget):
         self._zoom = 1.0
         self._zoom_center: QPointF | None = None
         self._zoom_enabled = True
+        self._max_scale: float | None = None
         self._pan_last: QPointF | None = None
         self.setMinimumSize(0, 180)
         self.setStyleSheet("background-color: #111;")
@@ -162,6 +163,23 @@ class VideoWidget(QWidget):
         self._view_region = QRectF(region) if region is not None else None
         self.reset_zoom()
         self.update()
+
+    def set_max_scale(self, scale: float | None) -> None:
+        """Agrandissement maximal de l'image (1.0 = taille réelle) ; None : ajustée au widget.
+
+        Utile pour les vidéos de faible résolution, qui pixellisent une fois agrandies :
+        l'image reste centrée avec un fond noir autour. Le zoom à la molette agit
+        toujours dans ce cadre.
+        """
+        scale = scale if scale is not None and scale > 0 else None
+        if scale == self._max_scale:
+            return
+        self._max_scale = scale
+        self.update()
+
+    @property
+    def max_scale(self) -> float | None:
+        return self._max_scale
 
     @property
     def zoom(self) -> float:
@@ -307,8 +325,14 @@ class VideoWidget(QWidget):
             painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "Aucune vidéo chargée")
             return
         target = self._image_target_rect()
+        source = self._source_rect()
         image = self.displayed_image() or self._image
-        painter.drawPixmap(target, QPixmap.fromImage(image), self._source_rect())
+        if target.width() > source.width():
+            # Image agrandie (petites vidéos, zoom) : lissage plutôt que gros pixels.
+            # Pas en réduction, pour ne pas alourdir l'affichage des vidéos HD.
+            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        painter.drawPixmap(target, QPixmap.fromImage(image), source)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
         painter.setClipRect(target)
         if self._zone_overlays:
             self._paint_zone_overlays(painter, target)
@@ -490,12 +514,16 @@ class VideoWidget(QWidget):
         return QRectF(x - width / 2, y - height / 2, width, height)
 
     def _image_target_rect(self) -> QRectF:
-        source = self._source_rect()
-        if source.isEmpty():
+        # Le cadre est calculé sur l'image entière (ou la zone utile) : le zoom
+        # agrandit ensuite son contenu sans changer la taille du cadre.
+        base = self._base_rect()
+        if base.isEmpty():
             return QRectF()
-        scale = min(self.width() / source.width(), self.height() / source.height())
-        width = source.width() * scale
-        height = source.height() * scale
+        scale = min(self.width() / base.width(), self.height() / base.height())
+        if self._max_scale is not None:
+            scale = min(scale, self._max_scale)
+        width = base.width() * scale
+        height = base.height() * scale
         return QRectF((self.width() - width) / 2, (self.height() - height) / 2, width, height)
 
     def _widget_to_image(self, position: QPointF) -> QPointF | None:
