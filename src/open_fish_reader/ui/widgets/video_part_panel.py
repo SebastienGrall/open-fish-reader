@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QListView,
     QMenu,
+    QProgressBar,
     QSizePolicy,
     QToolButton,
     QVBoxLayout,
@@ -29,6 +30,7 @@ from ..models.video_part_list_item import (
     VideoPartListItem,
     VideoPartStatus,
     annotation_state_from,
+    day_review_progress,
 )
 from ..models.video_part_list_model import VideoPartListModel
 from .video_part_delegate import VideoPartDelegate
@@ -74,12 +76,20 @@ class VideoPartPanel(QWidget):
         self.summary_label.setStyleSheet("padding: 0 4px 4px 4px;")
         self.summary_label.setObjectName("summary_label")
 
+        # Avancement de la journée : durée des séquences lues / durée totale.
+        self.day_progress = QProgressBar()
+        self.day_progress.setRange(0, 1000)
+        self.day_progress.setTextVisible(True)
+        self.day_progress.setMaximumHeight(18)
+
         self.model = VideoPartListModel(self)
         self.proxy = VideoPartFilterProxyModel(self)
         self.proxy.setSourceModel(self.model)
         self.proxy.rowsInserted.connect(self._update_summary)
         self.proxy.rowsRemoved.connect(self._update_summary)
         self.proxy.modelReset.connect(self._update_summary)
+        self.model.modelReset.connect(self._update_day_progress)
+        self.model.dataChanged.connect(self._update_day_progress)
 
         self.list_view = QListView()
         self.list_view.setModel(self.proxy)
@@ -96,6 +106,7 @@ class VideoPartPanel(QWidget):
         layout.setContentsMargins(4, 4, 4, 4)
         layout.addLayout(header)
         layout.addWidget(self.summary_label)
+        layout.addWidget(self.day_progress)
         layout.addWidget(self.list_view, stretch=1)
 
     # ------------------------------------------------------------------
@@ -241,6 +252,27 @@ class VideoPartPanel(QWidget):
             label = f"{self.proxy.rowCount()} / {label} affichés"
         self.summary_label.setText(label)
 
+    def _update_day_progress(self, *_args) -> None:
+        progress = day_review_progress(self.model.items())
+        self.day_progress.setValue(round(progress.percent * 10))
+        self.day_progress.setFormat(f"Journée dépouillée : {progress.percent:.0f} %")
+        lines = [
+            f"{progress.reviewed_count} séquence(s) lue(s) sur {progress.total_count}",
+            (
+                f"{format_duration_ms(progress.reviewed_ms)} de vidéo lue sur "
+                f"{format_duration_ms(progress.total_ms)}"
+            ),
+        ]
+        if progress.unavailable_count:
+            lines.append(f"{progress.unavailable_count} fichier(s) introuvable(s), non comptés")
+        self.day_progress.setToolTip("\n".join(lines))
+
     def _emit_open_request(self, index: QModelIndex) -> None:
         if index.isValid():
             self.open_requested.emit(self.proxy.mapToSource(index).row())
+
+
+def format_duration_ms(milliseconds: int) -> str:
+    minutes, seconds = divmod(round(milliseconds / 1000), 60)
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours} h {minutes:02d} min" if hours else f"{minutes} min {seconds:02d} s"

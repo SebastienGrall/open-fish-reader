@@ -3,6 +3,7 @@ from __future__ import annotations
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import (
     QHBoxLayout,
+    QLabel,
     QPushButton,
     QSizePolicy,
     QStyle,
@@ -14,6 +15,7 @@ from PySide6.QtWidgets import (
 from .compact_video_header import (
     CompactVideoHeader,
 )
+from .seek_slider import SeekSlider, format_position
 from .speed_control import SpeedControl
 from .video_widget import VideoWidget
 
@@ -46,6 +48,15 @@ class ReaderWidget(QWidget):
         self.timestamp_label = self.header.timestamp_label
 
         self.video_widget = VideoWidget()
+
+        # Position dans la séquence : cliquer ou glisser pour s'y rendre.
+        self.seek_slider = SeekSlider()
+        self.seek_slider.setToolTip(
+            "Position dans la séquence : cliquer ou glisser pour s'y rendre"
+        )
+        self.position_label = QLabel("-:-- / -:--")
+        self.position_label.setStyleSheet("color: gray;")
+        self._fps = 20.0
 
         self.previous_file_button = self._navigation_button(
             QStyle.StandardPixmap.SP_MediaSkipBackward,
@@ -127,6 +138,11 @@ class ReaderWidget(QWidget):
             self.video_widget,
             stretch=1,
         )
+        seek_layout = QHBoxLayout()
+        seek_layout.setContentsMargins(0, 0, 0, 0)
+        seek_layout.addWidget(self.seek_slider, stretch=1)
+        seek_layout.addWidget(self.position_label)
+        layout.addLayout(seek_layout)
         layout.addLayout(controls_layout)
 
         self.set_file_navigation_enabled(
@@ -168,6 +184,18 @@ class ReaderWidget(QWidget):
         self.timestamp_label.setText("Horodatage : -")
         self.video_widget.clear()
         self.set_frame_navigation_enabled(False, False)
+        self.seek_slider.set_frame_count(0)
+        self.position_label.setText("-:-- / -:--")
+
+    def set_position(self, frame_index: int, frame_count: int, fps: float) -> None:
+        """Curseur et temps écoulé / durée de la séquence."""
+        self._fps = fps if fps > 0 else 20.0
+        self.seek_slider.set_frame_count(frame_count)
+        self.seek_slider.set_position(frame_index)
+        self.position_label.setText(
+            f"{format_position(frame_index / self._fps)} / "
+            f"{format_position(max(0, frame_count - 1) / self._fps)}"
+        )
 
     def _navigation_button(
         self,

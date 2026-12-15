@@ -83,6 +83,9 @@ class VideoPartListModel(QAbstractListModel):
         self._items = list(items)
         self.endResetModel()
 
+    def items(self) -> list[VideoPartListItem]:
+        return list(self._items)
+
     def item_at(self, row: int) -> VideoPartListItem | None:
         if 0 <= row < len(self._items):
             return self._items[row]

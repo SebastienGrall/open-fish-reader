@@ -310,6 +310,12 @@ class MainWindow(QMainWindow):
         self.reader_widget.previous_frame_button.clicked.connect(self._show_previous_frame)
         self.reader_widget.next_frame_button.clicked.connect(self._show_next_frame)
         self.reader_widget.export_button.clicked.connect(self._open_media_export)
+        self.reader_widget.seek_slider.seek_requested.connect(self._seek_to)
+        self.reader_widget.seek_slider.sliderReleased.connect(self._seek_finished)
+        # Curseur de position : reprise de la lecture au relâchement, dernière
+        # position demandée gardée pendant un décodage en cours.
+        self._seek_resume = False
+        self._pending_seek_index: int | None = None
         self._video_part_status_service = VideoPartStatusService()
         self._requested_initial_frame = 0
 
@@ -771,6 +777,8 @@ class MainWindow(QMainWindow):
 
         self._decoded_frames = []
         self._current_frame_index = -1
+        self._pending_seek_index = None
+        self._seek_resume = False
         self._persistent_mode = False
         self._persistent_buffer_ready = False
         self._persistent_total_frames = 0
@@ -932,6 +940,11 @@ class MainWindow(QMainWindow):
         self._sync_image_adjustment_dialog(frame)
         self._annotation_controller.set_current_frame(frame)
         self.reader_widget.frame_label.setText(f"Image : {frame.frame_number + 1}/{frame_count}")
+        self.reader_widget.set_position(
+            frame.frame_number,
+            frame_count,
+            self._video_parts[self._current_part_index].recording_fps,
+        )
         self.reader_widget.timestamp_label.setText(f"Horodatage : {timestamp}")
         self.reader_widget.set_frame_navigation_enabled(
             has_previous_frame=(not self._playback.is_playing and frame.frame_number > 0),
@@ -1103,7 +1116,46 @@ class MainWindow(QMainWindow):
             has_next_frame=(frame_index + 1 < self._frame_count()),
         )
 
+        # Curseur déplacé pendant le décodage : on va à la dernière position demandée.
+        pending = self._pending_seek_index
+        self._pending_seek_index = None
+        if pending is not None and pending != frame_index:
+            self._playback.set_current_index(pending)
+            if resume_playback:
+                if self._persistent_waiting_for_frame:
+                    # Reprise après l'arrivée de cette nouvelle image.
+                    self._persistent_resume_after_frame = True
+                else:
+                    self._playback.play()
+            return
+
         if resume_playback:
+            self._playback.play()
+
+    @Slot(int)
+    def _seek_to(self, frame_index: int) -> None:
+        """Position choisie avec le curseur (la lecture est suspendue pendant le geste)."""
+        if not 0 <= self._current_part_index < len(self._video_parts):
+            return
+        if self._playback.is_playing:
+            self._seek_resume = True
+            self._playback.pause()
+        if self._persistent_waiting_for_frame:
+            self._pending_seek_index = frame_index
+            return
+        self._playback.set_current_index(frame_index)
+        if self._seek_resume and not self.reader_widget.seek_slider.isSliderDown():
+            # Simple clic sur la barre : la lecture reprend aussitôt.
+            self._seek_finished()
+
+    @Slot()
+    def _seek_finished(self) -> None:
+        if not self._seek_resume:
+            return
+        self._seek_resume = False
+        if self._persistent_waiting_for_frame:
+            self._persistent_resume_after_frame = True
+        else:
             self._playback.play()
 
     @Slot(int, int, int)
@@ -2704,37 +2756,10 @@ class MainWindow(QMainWindow):
             action.setChecked(theme_id == selected_theme)
 
     def _refresh_theme_labels(self, theme: str) -> None:
-        from PySide6.QtGui import QColor, QPalette
+        """Étiquettes : couleurs héritées du thème (ancien réglage explicite effacé)."""
+        from PySide6.QtGui import QPalette
 
-        dark = theme == "dark"
-
-        text_color = QColor("#E8EAED" if dark else "#202124")
-
-        labels = [
-            *self.reader_widget.header.findChildren(QLabel),
-            self.quick_observation_panel.findChild(
-                QLabel,
-                "observation_title",
-            ),
-            self.video_part_panel.findChild(
-                QLabel,
-                "sequences_title",
-            ),
-            self.video_part_panel.findChild(
-                QLabel,
-                "summary_label",
-            ),
-        ]
-
-        for label in labels:
-            if label is None:
-                continue
-
-            palette = label.palette()
-            palette.setColor(
-                QPalette.ColorRole.WindowText,
-                text_color,
-            )
-            label.setPalette(palette)
-
-            label.update()
+        del theme
+        for label in self.findChildren(QLabel):
+            if label.testAttribute(Qt.WidgetAttribute.WA_SetPalette):
+                label.setPalette(QPalette())

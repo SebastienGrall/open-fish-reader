@@ -53,6 +53,12 @@ _GUIDE_HTML = """
 <ul>
   <li>Utilisez les boutons du bandeau inférieur ou les flèches du clavier.</li>
   <li><b>Espace</b> lance ou met en pause la lecture.</li>
+  <li>Le <b>curseur sous la vidéo</b> indique la position dans la séquence (temps écoulé / durée) :
+      cliquez ou glissez pour vous y rendre. La lecture reprend au relâchement si elle était en
+      cours.</li>
+  <li>La barre <b>Journée dépouillée</b>, sous la liste des séquences, donne la part de la durée
+      vidéo de la journée déjà lue (séquences lues ou avec passage). Les fichiers introuvables ne
+      comptent pas ; le détail s'affiche au survol.</li>
   <li>En pause, la <b>molette</b> zoome sur l'image autour du curseur (jusqu'à ×8) ; glissez
       pour vous déplacer, double-cliquez pour revenir à l'image entière. Mesures et rectangles
       restent possibles en zoom. La lecture repart sur l'image entière.</li>

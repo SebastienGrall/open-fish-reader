@@ -119,3 +119,34 @@ class VideoPartListItem:
                 part.annotation_status, part.annotation_contains_fish
             ),
         )
+
+
+@dataclass(frozen=True, slots=True)
+class DayReviewProgress:
+    """Avancement du dépouillement : durée des séquences lues / durée de la journée."""
+
+    reviewed_ms: int
+    total_ms: int
+    reviewed_count: int
+    total_count: int
+    unavailable_count: int
+
+    @property
+    def percent(self) -> float:
+        return 100.0 * self.reviewed_ms / self.total_ms if self.total_ms > 0 else 0.0
+
+
+REVIEWED_STATUSES = (VideoPartStatus.READ, VideoPartStatus.OBSERVED)
+
+
+def day_review_progress(items: list[VideoPartListItem]) -> DayReviewProgress:
+    """Les fichiers introuvables ou illisibles ne comptent pas : ils ne peuvent être lus."""
+    available = [item for item in items if item.status is not VideoPartStatus.ERROR]
+    reviewed = [item for item in available if item.status in REVIEWED_STATUSES]
+    return DayReviewProgress(
+        reviewed_ms=sum(item.duration_ms for item in reviewed),
+        total_ms=sum(item.duration_ms for item in available),
+        reviewed_count=len(reviewed),
+        total_count=len(available),
+        unavailable_count=len(items) - len(available),
+    )
