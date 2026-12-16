@@ -1,0 +1,12 @@
+[build-system]
+requires = ["maturin>=1.7,<2"]
+build-backend = "maturin"
+
+[project]
+name = "ofr_snb_fast"
+version = "0.1.0"
+description = "Décodage rapide des images Sysipap (SNB) pour Open Fish Reader"
+requires-python = ">=3.11"
+
+[tool.maturin]
+features = ["pyo3/extension-module"]

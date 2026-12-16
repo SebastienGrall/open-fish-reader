@@ -113,6 +113,26 @@ def test_decoder_tolerates_truncated_stream() -> None:
     assert int(image[-1, -1]) == 128
 
 
+def test_fast_decoder_matches_python_reference() -> None:
+    from open_fish_reader.sysipap import snb_decoder
+
+    if not snb_decoder.fast_decoder_available():
+        pytest.skip("module compilé ofr_snb_fast absent")
+    rng = np.random.default_rng(7)
+    scans = [flat_scan(160), flat_scan(40), flat_scan(160)[:100], b"", b"\xff" * 64]
+    scans += [rng.integers(0, 256, 3000, dtype=np.uint8).tobytes() for _ in range(5)]
+    for scan in scans:
+        np.testing.assert_array_equal(
+            snb_decoder.decode_coefficients(scan), snb_decoder._decode_coefficients_python(scan)
+        )
+        for quality in (50, 75):
+            table = snb_decoder.quantization_table(quality)
+            np.testing.assert_array_equal(
+                snb_decoder.decode_frame(scan, table),
+                snb_decoder._decode_frame_python(scan, table),
+            )
+
+
 def test_damaged_record_is_skipped_but_numbering_kept(tmp_path: Path) -> None:
     path = tmp_path / "PO25-00009.SNB"
     write_snb(path, burst(T0, 3))

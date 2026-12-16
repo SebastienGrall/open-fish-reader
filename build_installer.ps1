@@ -30,6 +30,30 @@ python .\build_tools\create_windows_version_info.py
 Assert-CommandSuccess "Generation des metadonnees Windows impossible."
 
 Write-Host ""
+Write-Host "Module de decodage rapide Sysipap (Rust, facultatif)"
+$Cargo = Get-Command cargo -ErrorAction SilentlyContinue
+if (-not $Cargo) {
+    $CargoHome = Join-Path $env:USERPROFILE ".cargo\bin"
+    if (Test-Path (Join-Path $CargoHome "cargo.exe")) {
+        $env:PATH = "$CargoHome;$env:PATH"
+        $Cargo = Get-Command cargo -ErrorAction SilentlyContinue
+    }
+}
+if ($Cargo) {
+    python -m pip install --upgrade "maturin>=1.7,<2"
+    Assert-CommandSuccess "Installation de maturin impossible."
+    $WheelDir = Join-Path $ProjectRoot "build\wheels"
+    if (Test-Path $WheelDir) { Remove-Item -Recurse -Force $WheelDir }
+    python -m maturin build --release -m .\rust\snb_fast\Cargo.toml -o $WheelDir
+    Assert-CommandSuccess "Construction du module ofr_snb_fast impossible."
+    $Wheel = Get-ChildItem -Path $WheelDir -Filter "ofr_snb_fast-*.whl" | Select-Object -First 1
+    python -m pip install --force-reinstall --no-deps $Wheel.FullName
+    Assert-CommandSuccess "Installation du module ofr_snb_fast impossible."
+} else {
+    Write-Warning "Rust (cargo) introuvable : l'import Sysipap utilisera le decodeur Python, plus lent."
+}
+
+Write-Host ""
 Write-Host "[4/6] Controles du projet"
 python -m compileall .\src
 Assert-CommandSuccess "Compilation du code Python impossible."

@@ -59,7 +59,9 @@ Paquet `src/open_fish_reader/` (PySide6 + PyAV + SQLite), lancé par
   `MainWindow._handle_reader_key` pour les flèches et la vitesse.
 - Import Sysipap (`sysipap/`, sans Qt) : `snb_decoder.py` (fichiers SNB :
   en-têtes chaînés + JPEG de base sans en-têtes, 256 × 256, tables standard,
-  DC remis à zéro à chaque rangée de blocs ; Huffman accéléré par tables numpy),
+  DC remis à zéro à chaque rangée de blocs ; décodage par le module Rust
+  `ofr_snb_fast` (`rust/snb_fast`, PyO3 + maturin, ~0,5 ms par image) s'il est
+  installé, sinon version Python de référence par tables numpy, ~10 ms),
   `ssm_reader.py` (comptages, image numérotée à partir de 1), `snb_importer.py`
   (découpage par délai sans image, parties, MP4 + JSON `video_part` avec champ
   `sysipap`, reprise, encodage en processus parallèles). Les points d'entrée
@@ -79,6 +81,11 @@ Paquet `src/open_fish_reader/` (PySide6 + PyAV + SQLite), lancé par
   tête du PATH (il appelle `python`, `ruff`, `pytest`) →
   `installer_output/OpenFishReader-<version>-Setup.exe`.
 - Build Debian (sur le poste Debian) : `./build_deb.sh`.
+- Module Rust (les deux scripts de build le construisent si `cargo` est
+  présent, sinon avertissement et décodeur Python) ; à la main :
+  `.venv/Scripts/python -m maturin build --release -m rust/snb_fast/Cargo.toml -o build/wheels`
+  puis `pip install --force-reinstall --no-deps` de la roue ; `cargo` est dans
+  `~/.cargo/bin` (pas dans le PATH de Git Bash).
 
 ## Précautions propres au Reader
 

@@ -24,6 +24,18 @@ if [[ "$ARCH" != "amd64" ]]; then
 fi
 
 python -m pip install --upgrade 'pyinstaller>=6.15,<7'
+
+# Module de décodage rapide Sysipap (Rust, facultatif : sinon décodeur Python).
+if command -v cargo >/dev/null 2>&1 || [[ -x "$HOME/.cargo/bin/cargo" ]]; then
+    export PATH="$HOME/.cargo/bin:$PATH"
+    python -m pip install --upgrade 'maturin>=1.7,<2'
+    rm -rf "$ROOT/build/wheels"
+    python -m maturin build --release -m "$ROOT/rust/snb_fast/Cargo.toml" -o "$ROOT/build/wheels"
+    python -m pip install --force-reinstall --no-deps "$ROOT"/build/wheels/ofr_snb_fast-*.whl
+else
+    echo "Attention : Rust (cargo) introuvable, l'import Sysipap utilisera le décodeur Python, plus lent." >&2
+fi
+
 python -m compileall src
 ruff format --check .
 ruff check .

@@ -10,8 +10,10 @@ en-têtes : tables de Huffman standard (annexe K), table de quantification
 standard (qualité 50), pas d'octets de bourrage 0xFF00, et prédiction du DC
 remise à zéro au début de chaque rangée de 32 blocs.
 
-Le décodage de Huffman est séquentiel ; pour qu'il reste rapide en Python pur,
-numpy calcule d'avance, pour chaque position de bit, le symbole qui y
+Le module compilé ``ofr_snb_fast`` (Rust, ``rust/snb_fast``) décode les images
+bien plus vite ; quand il est absent, la version Python ci-dessous sert de
+secours et de référence. Le décodage de Huffman est séquentiel ; pour qu'il
+reste rapide en Python pur, numpy calcule d'avance, pour chaque position de bit, le symbole qui y
 commencerait (code, bits supplémentaires, valeur). La boucle Python ne fait
 plus que suivre la chaîne des positions.
 """
@@ -24,6 +26,11 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 import numpy as np
+
+try:
+    import ofr_snb_fast as _fast
+except ImportError:  # module compilé absent : décodage en Python
+    _fast = None
 
 FRAME_SIZE = 256
 BLOCKS_PER_ROW = FRAME_SIZE // 8
@@ -152,12 +159,25 @@ def _symbol_tables(scan: bytes) -> tuple[list[int], list[int], list[int], list[i
     return tables[0], tables[1], tables[2], tables[3]
 
 
+def fast_decoder_available() -> bool:
+    """Vrai si le module compilé ``ofr_snb_fast`` est utilisé."""
+    return _fast is not None
+
+
 def decode_coefficients(scan: bytes) -> np.ndarray:
     """Coefficients quantifiés (1024 blocs × 64, ordre naturel), DC déjà cumulés.
 
     Un flux trop court (dernier bloc parfois absent) laisse les blocs manquants
     à zéro ; un code invalide arrête le décodage de l'image à cet endroit.
     """
+    if _fast is not None:
+        values = np.frombuffer(_fast.decode_coefficients(scan), dtype="<i4")
+        return values.astype(np.float64).reshape(BLOCK_COUNT, 64)
+    return _decode_coefficients_python(scan)
+
+
+def _decode_coefficients_python(scan: bytes) -> np.ndarray:
+    """Version Python de ``decode_coefficients`` (secours et référence)."""
     dc_packed, dc_value, ac_packed, ac_value = _symbol_tables(scan)
     bit_count = len(scan) * 8
     coefficients = [0] * (BLOCK_COUNT * 64)
@@ -196,7 +216,15 @@ def decode_coefficients(scan: bytes) -> np.ndarray:
 def decode_frame(scan: bytes, quantization: np.ndarray | None = None) -> np.ndarray:
     """Image 256 × 256 en niveaux de gris (uint8)."""
     table = _DEFAULT_QUANTIZATION if quantization is None else quantization
-    blocks = (decode_coefficients(scan) * table).reshape(BLOCK_COUNT, 8, 8)
+    if _fast is not None:
+        pixels = _fast.decode_frame(scan, np.asarray(table, dtype=np.float64).ravel().tolist())
+        return np.frombuffer(pixels, dtype=np.uint8).reshape(FRAME_SIZE, FRAME_SIZE)
+    return _decode_frame_python(scan, table)
+
+
+def _decode_frame_python(scan: bytes, table: np.ndarray) -> np.ndarray:
+    """Version Python de ``decode_frame`` (secours et référence)."""
+    blocks = (_decode_coefficients_python(scan) * table).reshape(BLOCK_COUNT, 8, 8)
     pixels = _IDCT.T @ blocks @ _IDCT + 128
     image = pixels.reshape(BLOCKS_PER_ROW, BLOCKS_PER_ROW, 8, 8).transpose(0, 2, 1, 3)
     return np.clip(np.rint(image.reshape(FRAME_SIZE, FRAME_SIZE)), 0, 255).astype(np.uint8)

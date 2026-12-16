@@ -170,7 +170,7 @@ _GUIDE_HTML = """
 
 <h2>Vidéos Sysipap (fichiers SNB)</h2>
 <ul>
-  <li><b>Import Sysipap…</b> (barre d'outils) convertit les enregistrements de l'ancien logiciel
+  <li><b>Import Sysipap…</b> (barre d'outils) convertit les enregistrements du logiciel
       Sysipap en station lisible par le Reader : une vidéo par séquence, avec l'heure exacte de
       chaque image (heure légale du poste Sysipap). Les fichiers d'origine ne sont pas modifiés.</li>
   <li>Une <b>séquence</b> s'arrête quand il n'y a plus d'image pendant le délai choisi (2 s par
