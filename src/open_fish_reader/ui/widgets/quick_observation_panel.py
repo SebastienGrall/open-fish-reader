@@ -25,6 +25,8 @@ from PySide6.QtWidgets import (
 from ...domain.taxon import Taxon
 from .taxon_button import TaxonButton
 
+NO_MEASUREMENT_TEXT = "Aucune mesure sur image"
+
 
 @dataclass(frozen=True, slots=True)
 class ObservationDraft:
@@ -67,6 +69,7 @@ class QuickObservationPanel(QWidget):
         self._length_pixels: float | None = None
         self._calibration_id: int | None = None
         self._measurement_method = "not_measured"
+        self._measurement_text = NO_MEASUREMENT_TEXT
 
         title = QLabel("Observation rapide")
         title.setObjectName("observation_title")
@@ -88,8 +91,9 @@ class QuickObservationPanel(QWidget):
         self.length_spin.setValue(0)
 
         self.measure_button = QPushButton("Mesurer…")
-        self.measurement_label = QLabel("Aucune mesure sur image")
+        self.measurement_label = QLabel(NO_MEASUREMENT_TEXT)
         self.measurement_label.setWordWrap(True)
+        self.measurement_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
 
         self.measure_button.clicked.connect(self.measurement_requested.emit)
 
@@ -227,7 +231,8 @@ class QuickObservationPanel(QWidget):
         self._length_pixels = None
         self._calibration_id = None
         self._measurement_method = "not_measured"
-        self.measurement_label.setText("Aucune mesure sur image")
+        self._measurement_text = NO_MEASUREMENT_TEXT
+        self.measurement_label.setText(self._measurement_text)
         self.measure_button.setText("Mesurer…")
 
     def _direction_button(self, text: str, tooltip: str, direction: int) -> QPushButton:
@@ -305,8 +310,50 @@ class QuickObservationPanel(QWidget):
 
         self.length_spin.setValue(length_mm)
 
-        self.measurement_label.setText(
-            f"{len(points)} points, {length_pixels:.1f} px, {length_mm} mm"
-        )
+        self._measurement_text = f"{len(points)} points, {length_pixels:.1f} px, {length_mm} mm"
+        self.measurement_label.setText(self._measurement_text)
 
         self.measure_button.setText("Recommencer la mesure…")
+
+    @property
+    def polyline_measurement(
+        self,
+    ) -> tuple[tuple[tuple[float, float], ...], float, int] | None:
+        """Points, longueur en pixels et relation de la mesure sur image retenue."""
+        if self._length_pixels is None or self._calibration_id is None:
+            return None
+        return self._measurement_points, self._length_pixels, self._calibration_id
+
+    def set_uncalibrated_measurement(
+        self,
+        *,
+        points: tuple[tuple[float, float], ...],
+        length_pixels: float,
+    ) -> None:
+        """Mesure sans relation taille / pixel : longueur en pixels affichée
+        seulement (rien n'est enregistré avec le passage)."""
+        if self._length_pixels is not None:  # la mesure précédente est remplacée
+            self.length_spin.setValue(0)
+        self._measurement_points = ()
+        self._length_pixels = None
+        self._calibration_id = None
+        self._measurement_method = "not_measured"
+        self._measurement_text = (
+            f"{len(points)} points, {length_pixels:.1f} px – pas de relation taille / pixel "
+            "à cette date : taille en mm non calculée"
+        )
+        self.measurement_label.setText(self._measurement_text)
+        self.measure_button.setText("Recommencer la mesure…")
+
+    def show_measurement_progress(
+        self, point_count: int, length_pixels: float, length_mm: int | None
+    ) -> None:
+        """Longueur pendant le tracé (en mm si une relation taille / pixel existe)."""
+        text = f"Mesure en cours : {point_count} point(s), {length_pixels:.1f} px"
+        if length_mm is not None:
+            text += f" ≈ {length_mm} mm"
+        self.measurement_label.setText(text)
+
+    def restore_measurement_label(self) -> None:
+        """Après une mesure annulée : texte de la mesure retenue."""
+        self.measurement_label.setText(self._measurement_text)

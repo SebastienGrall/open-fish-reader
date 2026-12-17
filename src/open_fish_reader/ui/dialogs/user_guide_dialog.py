@@ -96,6 +96,10 @@ _GUIDE_HTML = """
   <li>Validez ensuite le passage avec −1, 0 ou +1.</li>
 </ol>
 <p><b>Ctrl+Z</b> ou Retour arrière retire le dernier point. <b>Échap</b> annule la mesure.</p>
+<p>La longueur s'affiche sous le bouton pendant le tracé, en pixels et en mm. Changer la position
+vitre après la mesure recalcule la taille. Sans relation taille / pixel valide à la date de l'image
+(par exemple pour mesurer un objet de taille connue afin d'établir la calibration), seule la
+longueur en pixels est affichée : elle n'est pas enregistrée avec le passage.</p>
 
 <h2>5. Consulter les passages</h2>
 <ul>

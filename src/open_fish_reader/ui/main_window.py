@@ -354,6 +354,11 @@ class MainWindow(QMainWindow):
         self.reader_widget.video_widget.measurement_finished.connect(self._finish_measurement)
 
         self.reader_widget.video_widget.measurement_cancelled.connect(self._measurement_cancelled)
+        self.reader_widget.video_widget.measurement_changed.connect(self._measurement_progress)
+        self.quick_observation_panel.glass_position_combo.currentIndexChanged.connect(
+            self._glass_position_changed
+        )
+        self._measurement_calibration = None  # relation taille / pixel de la mesure
         self._media_export_service = MediaExportService()
 
         self._annotation_controller = AnnotationController(
@@ -2759,6 +2764,7 @@ class MainWindow(QMainWindow):
         self._measurement_was_playing = self._playback.is_playing
         self._playback.pause()
 
+        self._measurement_calibration = self._calibration_for_displayed_frame()
         if not (self.reader_widget.video_widget.start_measurement()):
             return
 
@@ -2779,29 +2785,20 @@ class MainWindow(QMainWindow):
         if self._opened_station is None or self._displayed_frame is None:
             return
 
-        connection = open_database(self._opened_station.database_path)
-
-        try:
-            calibration = SizeCalibrationRepository(connection).find_for_timestamp(
-                self._opened_station.station_id,
-                self._displayed_frame.absolute_timestamp,
-            )
-        finally:
-            connection.close()
-
+        calibration = self._measurement_calibration
         if calibration is None:
-            QMessageBox.warning(
-                self,
-                "Aucune calibration",
-                "Aucune relation taille / pixels n'est valide à l'horodatage de cette image.",
+            # Pas de relation taille / pixel (par exemple pendant la calibration
+            # elle-même) : longueur en pixels affichée seulement.
+            self.quick_observation_panel.set_uncalibrated_measurement(
+                points=points, length_pixels=length_pixels
+            )
+            self.statusBar().showMessage(
+                f"Mesure : {len(points)} points, {length_pixels:.1f} px (aucune relation "
+                "taille / pixel valide à cette date, taille en mm non calculée)"
             )
             return
 
-        glass_position = str(self.quick_observation_panel.glass_position_combo.currentData())
-
-        ratio = calibration.ratio_for_position(glass_position)
-
-        length_mm = round(length_pixels * ratio)
+        length_mm = self._measured_length_mm(calibration, length_pixels)
 
         self.quick_observation_panel.set_polyline_measurement(
             points=points,
@@ -2818,7 +2815,52 @@ class MainWindow(QMainWindow):
     def _measurement_cancelled(
         self,
     ) -> None:
+        self.quick_observation_panel.restore_measurement_label()
         self.statusBar().showMessage("Mesure annulée.")
+
+    def _calibration_for_displayed_frame(self):
+        if self._opened_station is None or self._displayed_frame is None:
+            return None
+        connection = open_database(self._opened_station.database_path)
+        try:
+            return SizeCalibrationRepository(connection).find_for_timestamp(
+                self._opened_station.station_id,
+                self._displayed_frame.absolute_timestamp,
+            )
+        finally:
+            connection.close()
+
+    def _measured_length_mm(self, calibration, length_pixels: float) -> int:
+        glass_position = str(self.quick_observation_panel.glass_position_combo.currentData())
+        return round(length_pixels * calibration.ratio_for_position(glass_position))
+
+    @Slot(object, float)
+    def _measurement_progress(
+        self, points: tuple[tuple[float, float], ...], length_pixels: float
+    ) -> None:
+        calibration = self._measurement_calibration
+        self.quick_observation_panel.show_measurement_progress(
+            len(points),
+            length_pixels,
+            None if calibration is None else self._measured_length_mm(calibration, length_pixels),
+        )
+
+    @Slot(int)
+    def _glass_position_changed(self, _index: int) -> None:
+        """Mesure sur image déjà faite : taille recalculée pour la nouvelle position."""
+        measurement = self.quick_observation_panel.polyline_measurement
+        calibration = self._measurement_calibration
+        if measurement is None or calibration is None:
+            return
+        points, length_pixels, calibration_id = measurement
+        if calibration.id != calibration_id:
+            return
+        self.quick_observation_panel.set_polyline_measurement(
+            points=points,
+            length_pixels=length_pixels,
+            length_mm=self._measured_length_mm(calibration, length_pixels),
+            calibration_id=calibration_id,
+        )
 
     def _open_media_export(self) -> None:
         if (
