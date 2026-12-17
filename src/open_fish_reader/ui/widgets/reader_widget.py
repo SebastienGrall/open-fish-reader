@@ -86,6 +86,20 @@ class ReaderWidget(QWidget):
         self.export_button = QPushButton("Exporter…")
         self.export_button.setEnabled(False)
 
+        # Arrêts / maintenance du dispositif (menu construit par MainWindow).
+        self.period_button = QToolButton()
+        self.period_button.setText("Arrêt / maintenance")
+        self.period_button.setToolTip(
+            "Périodes de fonctionnement du dispositif (nettoyage de la vitre, panne…)"
+        )
+        self.period_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.period_button.setEnabled(False)
+
+        # Bandeau des périodes d'arrêt qui couvrent l'image affichée.
+        self.period_banner = QLabel()
+        self.period_banner.setWordWrap(True)
+        self.period_banner.setVisible(False)
+
         self.play_pause_button.setEnabled(False)
 
         self.previous_frame_button.setEnabled(False)
@@ -128,12 +142,14 @@ class ReaderWidget(QWidget):
         controls_layout.addStretch(1)
         controls_layout.addLayout(navigation_layout)
         controls_layout.addStretch(1)
+        controls_layout.addWidget(self.period_button)
         controls_layout.addWidget(self.export_button)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(4, 4, 4, 4)
         layout.setSpacing(4)
         layout.addWidget(self.header)
+        layout.addWidget(self.period_banner)
         layout.addWidget(
             self.video_widget,
             stretch=1,
@@ -175,6 +191,18 @@ class ReaderWidget(QWidget):
             has_previous_file,
             has_next_file,
         )
+
+    def set_period_banner(self, text: str | None, in_progress: bool = False) -> None:
+        """Affiche (ou masque) le rappel des arrêts du dispositif pour l'image affichée."""
+        if not text:
+            self.period_banner.setVisible(False)
+            return
+        color = "#c0392b" if in_progress else "#b9770e"
+        self.period_banner.setStyleSheet(
+            f"background-color: {color}; color: white; padding: 4px; border-radius: 3px;"
+        )
+        self.period_banner.setText(text)
+        self.period_banner.setVisible(True)
 
     def clear_video_information(self) -> None:
         self.file_label.setText("Fichier : -")

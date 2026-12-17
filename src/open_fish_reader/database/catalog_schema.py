@@ -61,6 +61,7 @@ CREATE TABLE IF NOT EXISTS size_calibrations (
     is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
+    precision_mm REAL NOT NULL DEFAULT 1 CHECK (precision_mm > 0),
     CHECK (valid_to IS NULL OR valid_to > valid_from)
 );
 

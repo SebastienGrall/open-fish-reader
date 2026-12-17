@@ -84,7 +84,11 @@ _GUIDE_HTML = """
 
 <h2>4. Mesurer un poisson</h2>
 <ol>
-  <li>Vérifiez qu'une calibration est valide dans <b>Configuration &gt; Relations taille / pixels</b>.</li>
+  <li>Vérifiez qu'une calibration est valide dans <b>Configuration &gt; Relations taille / pixels</b>.
+      Chaque relation donne les ratios proche, milieu, loin (mm/pixel) et la précision de la
+      mesure (1 mm par défaut), inscrite avec chaque taille exportée vers STACOMI. <b>Corriger la relation…</b> rectifie une erreur de saisie : les tailles
+      des passages mesurés avec elle sont recalculées (avertissement, et rappel s'ils ont déjà été
+      exportés vers STACOMI). Si la caméra a changé, ajoutez plutôt une nouvelle calibration.</li>
   <li>Choisissez la position vitre : proche, milieu ou loin.</li>
   <li>Cliquez sur <b>Mesurer…</b>.</li>
   <li>Placez de 2 à 100 points le long de l'axe du poisson.</li>
@@ -187,8 +191,54 @@ _GUIDE_HTML = """
       la saisie a pu être faite un peu après le passage (lecture accélérée).</li>
   <li>La station créée s'ouvre ensuite comme une autre (<b>Ouvrir une station</b>). Pour ces
       vidéos de petite taille, voir <b>Configuration &gt; Agrandissement maximal de la vidéo</b>.</li>
-  <li>Le décodage est fait en Python : compter environ 5 à 10 s par fichier SNB de 10 Mo,
-      selon le nombre de cœurs du poste.</li>
+  <li>Compter environ 1 à 2 s par fichier SNB de 10 Mo selon le nombre de cœurs du poste
+      (5 à 10 s si l'application a été construite sans le module de décodage rapide).</li>
+</ul>
+
+<h2>Export vers la base STACOMI</h2>
+<ul>
+  <li><b>Export STACOMI…</b> (barre d'outils) écrit les passages de la station dans une base
+      de contrôle des migrations STACOMI (PostgreSQL) : serveur, base, utilisateur et mot de passe
+      (non mémorisé), puis <b>Se connecter</b>, schéma de l'organisme et dispositif de comptage.</li>
+  <li>Choisir la période puis <b>Préparer</b> : aperçu des opérations et lots, passages « à
+      revoir », taxons sans code Sandre (non exportés) et secondes déjà occupées par une autre
+      opération du dispositif (non exportées). <b>Exporter dans STACOMI</b> écrit tout en une
+      seule fois : en cas d'erreur, rien n'est écrit.</li>
+  <li>Une opération d'une seconde par passage, à l'heure légale. Un poisson seul donne un lot
+      (effectif +1, -1, ou 0 si le sens est indéterminé) avec sa taille ; plusieurs poissons du même
+      taxon dans la même seconde donnent un lot à l'effectif net et un sous-lot par poisson mesuré.
+      Le commentaire du lot reprend la vidéo, l'heure, la confiance et « À REVOIR ».</li>
+  <li><b>Tailles</b> : l'aperçu donne, par taxon, les tailles mini et maxi pour repérer une
+      erreur de mesure. Il compare aussi la relation taille / pixel du Reader (proche, milieu,
+      loin, précision) aux coefficients P, I, L et PRE du dispositif dans STACOMI. Si elles diffèrent, l'export
+      demande laquelle garder : <b>Reader</b> remplace les coefficients dans STACOMI,
+      <b>STACOMI</b> recalcule les tailles exportées (longueur en pixels × coefficient) sans
+      modifier la base du Reader.</li>
+  <li>Un passage déjà exporté n'est pas proposé une seconde fois. Si vous le <b>modifiez</b> ou le
+      <b>supprimez</b> ensuite, le Reader rappelle l'opération et le lot concernés : faites le
+      changement dans STACOMI, puis <b>Marquer comme reporté</b> dans la fenêtre d'export.</li>
+</ul>
+
+<h2>Périodes d'arrêt et de maintenance des dispositifs</h2>
+<ul>
+  <li>Le bouton <b>Arrêt / maintenance</b> du lecteur débute une période à l'heure de l'image
+      affichée (modifiable) : type (arrêt ponctuel, maintenance, dysfonctionnement, non connu),
+      dispositif concerné (passe et/ou comptage) et commentaire, par exemple « nettoyage de la
+      vitre ». Cochez <b>En cours</b> si la fin n'est pas encore visible.</li>
+  <li>Tant qu'une période est en cours, un bandeau rouge au-dessus de la vidéo le rappelle ;
+      <b>Terminer la période en cours</b> pose la fin à l'heure de l'image. Un bandeau orange
+      signale que l'image affichée tombe dans une période terminée.</li>
+  <li><b>Toutes les périodes…</b> permet de les corriger ou de les supprimer.</li>
+  <li>L'export STACOMI envoie les périodes terminées dans la table des périodes de
+      fonctionnement : la période de fonctionnement normal qui la recouvre est découpée
+      automatiquement. Une période d'arrêt déjà saisie dans STACOMI sur ces heures bloque l'export
+      de la période (signalé dans l'aperçu). Une période modifiée ou supprimée après l'export est
+      signalée comme les passages.</li>
+  <li>Si rien n'est saisi dans STACOMI juste avant ou juste après l'arrêt, l'export propose de
+      le <b>raccrocher</b> aux périodes connues : la dernière période normale est prolongée
+      jusqu'au début de l'arrêt (ou une période normale comble le trou après un arrêt), et le
+      fonctionnement normal reprend après l'arrêt jusqu'à la période suivante, ou jusqu'à la fin
+      de la période exportée. <b>Arrêt seul</b> n'ajoute que l'arrêt. L'aperçu montre les deux.</li>
 </ul>
 
 <h2>6. Exporter des médias</h2>

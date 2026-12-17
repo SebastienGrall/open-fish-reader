@@ -16,6 +16,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ...domain.size_calibration import SizeCalibration
+
 
 @dataclass(frozen=True, slots=True)
 class SizeCalibrationValue:
@@ -24,13 +26,23 @@ class SizeCalibrationValue:
     middle_mm_per_pixel: float
     far_mm_per_pixel: float
     comment: str | None
+    precision_mm: float = 1.0
 
 
 class SizeCalibrationEditorDialog(QDialog):
-    def __init__(self, parent: QWidget | None = None) -> None:
+    """Nouvelle relation, ou correction d'une relation existante (``calibration``) :
+    la date de début n'est alors pas modifiable."""
+
+    def __init__(
+        self, parent: QWidget | None = None, calibration: SizeCalibration | None = None
+    ) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Nouvelle relation taille / pixels")
-        self.resize(440, 280)
+        self.setWindowTitle(
+            "Nouvelle relation taille / pixels"
+            if calibration is None
+            else "Corriger la relation taille / pixels"
+        )
+        self.resize(440, 300)
 
         self.valid_from_edit = QDateTimeEdit(QDateTime.currentDateTime())
         self.valid_from_edit.setCalendarPopup(True)
@@ -38,14 +50,28 @@ class SizeCalibrationEditorDialog(QDialog):
         self.near_spin = self._ratio_spin()
         self.middle_spin = self._ratio_spin()
         self.far_spin = self._ratio_spin()
+        self.precision_spin = QDoubleSpinBox()
+        self.precision_spin.setRange(0.1, 9999.0)
+        self.precision_spin.setDecimals(1)
+        self.precision_spin.setSuffix(" mm")
+        self.precision_spin.setValue(1.0)
         self.comment_edit = QLineEdit()
         self.comment_edit.setPlaceholderText("Ex. caméra repositionnée")
+        if calibration is not None:
+            self.valid_from_edit.setDateTime(QDateTime(calibration.valid_from.astimezone()))
+            self.valid_from_edit.setEnabled(False)
+            self.near_spin.setValue(calibration.near_mm_per_pixel)
+            self.middle_spin.setValue(calibration.middle_mm_per_pixel)
+            self.far_spin.setValue(calibration.far_mm_per_pixel)
+            self.precision_spin.setValue(calibration.precision_mm)
+            self.comment_edit.setText(calibration.comment or "")
 
         form = QFormLayout()
         form.addRow("Valide à partir du *", self.valid_from_edit)
         form.addRow("Proche (mm/pixel) *", self.near_spin)
         form.addRow("Milieu (mm/pixel) *", self.middle_spin)
         form.addRow("Loin (mm/pixel) *", self.far_spin)
+        form.addRow("Précision de la mesure *", self.precision_spin)
         form.addRow("Commentaire", self.comment_edit)
 
         buttons = QDialogButtonBox(
@@ -76,6 +102,7 @@ class SizeCalibrationEditorDialog(QDialog):
             middle_mm_per_pixel=self.middle_spin.value(),
             far_mm_per_pixel=self.far_spin.value(),
             comment=self.comment_edit.text().strip() or None,
+            precision_mm=self.precision_spin.value(),
         )
 
     def _validate_and_accept(self) -> None:

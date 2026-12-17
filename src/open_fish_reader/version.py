@@ -1,5 +1,5 @@
 APP_NAME = "Open Fish Reader"
-APP_VERSION = "0.12.0"
+APP_VERSION = "0.13.0"
 
 ORGANIZATION_NAME = "Seine-Normandie Migrateurs"
 

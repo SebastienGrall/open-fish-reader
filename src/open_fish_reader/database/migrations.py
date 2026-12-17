@@ -19,6 +19,9 @@ from .migration_v10 import migrate_to_v10
 from .migration_v11 import migrate_to_v11
 from .migration_v12 import migrate_to_v12
 from .migration_v13 import migrate_to_v13
+from .migration_v14 import migrate_to_v14
+from .migration_v15 import migrate_to_v15
+from .migration_v16 import migrate_to_v16
 
 
 def migrate_database(
@@ -123,6 +126,18 @@ def migrate_database(
     if version < 13:
         migrate_to_v13(connection)
         version = 13
+
+    if version < 14:
+        migrate_to_v14(connection)
+        version = 14
+
+    if version < 15:
+        migrate_to_v15(connection)
+        version = 15
+
+    if version < 16:
+        migrate_to_v16(connection)
+        version = 16
 
     connection.execute(
         """

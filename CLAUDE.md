@@ -67,6 +67,35 @@ Paquet `src/open_fish_reader/` (PySide6 + PyAV + SQLite), lancé par
   `sysipap`, reprise, encodage en processus parallèles). Les points d'entrée
   appellent `multiprocessing.freeze_support()` derrière `if __name__ == "__main__"`
   (sinon les processus fils relancent l'interface). Bouton « Import Sysipap… ».
+- Export STACOMI (`stacomi/`, sans Qt : `plan.py` passages → opérations d'1 s
+  et lots, `database.py` psycopg 3 en autocommit, une transaction par export ;
+  `services/stacomi_export_service.py`, `ui/dialogs/stacomi_export_dialog.py`).
+  Taxon et stade envoyés tels que dans la liste des taxons (sans code Sandre ou
+  stade : non exporté, avertissement). `stacomi/size_check.py` compare la
+  relation taille / pixel aux coefficients P/I/L de `ts_taillevideo_tav` et sa
+  précision (`size_calibrations.precision_mm`, v15, 1 mm par défaut, écrite dans
+  `car_precision`) à la ligne PRE ; choix
+  « reader » (mise à jour STACOMI) ou « stacomi » (tailles exportées
+  recalculées). Correction d'une relation : `SizeCalibrationRepository.update_values`
+  recalcule `length_mm` des passages mesurés et signale les exports.
+- Une migration appliquée à une base réelle (y compris en lançant la version de
+  développement) est publiée : ne plus la modifier, en ajouter une nouvelle.
+  Table v14 `stacomi_exports` (lien par `passage_uuid`, valeurs exportées en
+  JSON, `change_kind` modified/deleted posé par les services de modification et
+  de suppression de passages). Tests réels : `OFR_TEST_STACOMI=localhost:5432/bd_contmig_test/seinormigr`
+  (copie de la vraie base, transaction annulée) ; ne jamais écrire dans `bd_contmig_nat`.
+  La v15 publiée a une colonne `precision_mm` nullable : la v16 met les NULL à 1
+  et `_from_row` tolère NULL.
+- Périodes de fonctionnement des dispositifs (tables v16 `device_periods`,
+  `device_period_exports`) : arrêts / maintenance (`per_tar_code` 2 à 5) saisis à
+  l'heure de l'image (bouton « Arrêt / maintenance » du lecteur, bandeau
+  `ReaderWidget.set_period_banner`, `services/device_period_service.py`).
+  Export STACOMI des périodes terminées vers `t_periodefonctdispositif_per` (DF
+  et/ou DC) : `stacomi/periods.py` `plan_stop` découpe la période normale qui
+  recouvre l'arrêt (le trigger `fct_per_date` interdit les chevauchements).
+  Arrêts d'un dispositif planifiés à la suite (`apply_changes`) ; `fill_until`
+  raccroche un arrêt tombé dans un trou (choix « Raccrocher » / « Arrêt seul »
+  à l'export, `PeriodExport.filled`).
 - Suivi du dépouillement (tables v10) : opérateur (QSettings
   `review/operator`), sessions de temps actif (`services/review_time_tracker.py`,
   horloge injectable), journées traitées.

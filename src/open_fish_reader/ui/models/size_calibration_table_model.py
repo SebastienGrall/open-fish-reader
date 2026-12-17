@@ -12,6 +12,7 @@ class SizeCalibrationTableModel(QAbstractTableModel):
         "Proche (mm/px)",
         "Milieu (mm/px)",
         "Loin (mm/px)",
+        "Précision (mm)",
         "Commentaire",
         "État",
     )
@@ -55,6 +56,7 @@ class SizeCalibrationTableModel(QAbstractTableModel):
             f"{item.near_mm_per_pixel:.6f}",
             f"{item.middle_mm_per_pixel:.6f}",
             f"{item.far_mm_per_pixel:.6f}",
+            f"{item.precision_mm:g}",
             item.comment or "",
             "Active" if item.is_active else "Clôturée",
         )

@@ -16,6 +16,7 @@ class SizeCalibration:
     far_mm_per_pixel: float
     comment: str | None
     is_active: bool
+    precision_mm: float = 1.0  # précision de la mesure en mm (ligne PRE de STACOMI)
 
     def ratio_for_position(self, glass_position: str) -> float:
         ratios = {

@@ -25,6 +25,10 @@ from ...services.passage_edit_service import (
     PassageEditService,
 )
 from ...services.passage_query_service import PassageQueryService
+from ...services.stacomi_export_service import (
+    StacomiExportService,
+    format_export_warning,
+)
 from ..models.passage_table_model import PassageTableModel
 from ..widgets.passage_datetime_filter import (
     PassageDateTimeFilter,
@@ -70,6 +74,7 @@ class PassageListDialog(QDialog):
         self.resize(1220, 680)
         self.setModal(False)
         self.edit_service = PassageEditService()
+        self.stacomi_service = StacomiExportService()
 
         title = QLabel("Passages enregistrés")
         title.setStyleSheet("font-size: 18px; font-weight: 600;")
@@ -180,6 +185,18 @@ class PassageListDialog(QDialog):
             question = f"Supprimer le passage {row['tax_code']} du {row['observed_at']} ?"
         else:
             question = f"Supprimer définitivement les {len(rows)} passages sélectionnés ?"
+
+        exported = self.stacomi_service.exports_for_passages(
+            self.database_path, [int(row["id"]) for row in rows]
+        )
+        if exported:
+            infos = [info for items in exported.values() for info in items]
+            question += (
+                f"\n\n⚠ {len(exported)} de ces passages ont été importés dans la base "
+                "STACOMI :\n"
+                + format_export_warning(infos)
+                + "\n\nPensez à faire la suppression de ce côté."
+            )
 
         answer = QMessageBox.question(
             self,
@@ -362,9 +379,33 @@ class PassageListDialog(QDialog):
             )
             return
 
+        self._warn_if_exported(int(row["id"]))
+
         self.reload()
 
         self.passages_changed.emit(int(row["video_part_id"]))
+
+    def _warn_if_exported(self, passage_id: int) -> None:
+        """Après une modification : rappel de reporter le changement dans STACOMI."""
+        infos = self.stacomi_service.exports_for_passages(self.database_path, [passage_id]).get(
+            passage_id, []
+        )
+        if not infos:
+            return
+        changed = {
+            str(item["passage_uuid"])
+            for item in self.stacomi_service.list_changed(self.database_path)
+        }
+        passage = self.edit_service.get_for_edit(self.database_path, passage_id)
+        if str(passage.get("passage_uuid", "")) not in changed:
+            return
+        QMessageBox.warning(
+            self,
+            "Données importées dans la base STACOMI",
+            "Ce passage a été importé dans la base STACOMI :\n"
+            + format_export_warning(infos)
+            + "\n\nPensez à faire le changement de ce côté.",
+        )
 
     def _selected_rows(
         self,

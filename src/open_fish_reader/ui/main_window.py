@@ -59,6 +59,7 @@ from ..datasets.dataset_exporter import (
     DatasetExporter,
     DatasetExportResult,
 )
+from ..domain.device_period import DevicePeriod
 from ..domain.image_zone import EXCLUSION, REGION_OF_INTEREST, ImageZone, zones_at
 from ..domain.indexed_video_part import IndexedVideoPart
 from ..services.database_backup_service import (
@@ -67,6 +68,7 @@ from ..services.database_backup_service import (
 from ..services.database_information_service import (
     DatabaseInformationService,
 )
+from ..services.device_period_service import DevicePeriodService, banner_text
 from ..services.image_zone_service import ImageZoneService
 from ..services.media_export_service import (
     MediaExportService,
@@ -105,6 +107,11 @@ from .controllers.annotation_controller import AnnotationController
 from .dialogs.about_dialog import AboutDialog
 from .dialogs.dataset_dialogs import DatasetAggregationDialog, DatasetExportDialog
 from .dialogs.day_selection_dialog import DaySelectionDialog
+from .dialogs.device_period_dialogs import (
+    DevicePeriodEditorDialog,
+    DevicePeriodListDialog,
+    confirm_exported_change,
+)
 from .dialogs.image_adjustment_dialog import ImageAdjustmentDialog
 from .dialogs.image_zone_dialogs import ImageZonesDialog
 from .dialogs.indexing_progress_dialog import IndexingProgressDialog
@@ -121,6 +128,7 @@ from .dialogs.review_statistics_dialog import ReviewStatisticsDialog
 from .dialogs.size_calibration_dialog import (
     SizeCalibrationDialog,
 )
+from .dialogs.stacomi_export_dialog import StacomiExportDialog
 from .dialogs.station_orientation_dialog import StationOrientationDialog
 from .dialogs.sysipap_import_dialog import SysipapImportDialog, last_end_key
 from .dialogs.taxon_configuration_dialog import TaxonConfigurationDialog
@@ -219,6 +227,8 @@ class MainWindow(QMainWindow):
         self._persistent_waiting_for_frame = False
         self._persistent_resume_after_frame = False
         self._displayed_frame: DecodedFrame | None = None
+        self._device_periods: list[DevicePeriod] = []
+        self._device_period_service = DevicePeriodService()
 
         self._current_day_folder: Path | None = None
         self._video_parts: list[IndexedVideoPart] = []
@@ -356,6 +366,17 @@ class MainWindow(QMainWindow):
             self.video_part_panel.set_event_annotation
         )
 
+        period_menu = QMenu(self.reader_widget.period_button)
+        period_menu.addAction(
+            "Débuter une période d'arrêt (heure de l'image)…", self._start_device_period
+        )
+        period_menu.addAction(
+            "Terminer la période en cours (heure de l'image)…", self._end_device_period
+        )
+        period_menu.addSeparator()
+        period_menu.addAction("Toutes les périodes…", self._open_device_periods)
+        self.reader_widget.period_button.setMenu(period_menu)
+
         toolbar = QToolBar("Principal", self)
         toolbar.setMovable(False)
         self.addToolBar(toolbar)
@@ -368,6 +389,11 @@ class MainWindow(QMainWindow):
         toolbar.addAction(
             "Passages",
             self._open_passage_list,
+        )
+
+        toolbar.addAction(
+            "Export STACOMI…",
+            self._export_to_stacomi,
         )
 
         toolbar.addAction(
@@ -596,6 +622,8 @@ class MainWindow(QMainWindow):
         self._reload_image_zones()
         self._load_image_adjustments()
         self._load_max_scale()
+        self._reload_device_periods()
+        self.reader_widget.period_button.setEnabled(True)
         self.reader_widget.export_button.setEnabled(False)
         self.reader_widget.station_label.setText(f"Station : {opened_station.station.name}")
         self.reader_widget.day_label.setText("Journée : -")
@@ -982,6 +1010,7 @@ class MainWindow(QMainWindow):
             self._video_parts[self._current_part_index].recording_fps,
         )
         self.reader_widget.timestamp_label.setText(f"Horodatage : {timestamp}")
+        self._update_period_banner()
         # Après la fin de la journée, le bouton est désactivé : il redevient
         # disponible dès qu'on revient sur une image (flèches, curseur).
         self.reader_widget.play_pause_button.setEnabled(
@@ -1784,6 +1813,99 @@ class MainWindow(QMainWindow):
 
         self._open_part(target_index)
 
+    # Périodes de fonctionnement des dispositifs ---------------------------------
+
+    def _reload_device_periods(self) -> None:
+        self._device_periods = (
+            self._device_period_service.list_for_station(
+                self._opened_station.database_path, self._opened_station.station_id
+            )
+            if self._opened_station is not None
+            else []
+        )
+        self._update_period_banner()
+
+    def _displayed_time(self) -> datetime | None:
+        frame = self._displayed_frame
+        return frame.absolute_timestamp if frame is not None else None
+
+    def _update_period_banner(self) -> None:
+        moment = self._displayed_time()
+        banner = banner_text(self._device_periods, moment) if moment is not None else None
+        if banner is None:
+            self.reader_widget.set_period_banner(None)
+        else:
+            self.reader_widget.set_period_banner(*banner)
+
+    def _start_device_period(self) -> None:
+        if self._opened_station is None:
+            return
+        self._playback.pause()
+        dialog = DevicePeriodEditorDialog(self, start=self._displayed_time())
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        try:
+            self._device_period_service.create(
+                self._opened_station.database_path,
+                self._opened_station.station_id,
+                dialog.value(),
+            )
+        except ValueError as error:
+            QMessageBox.warning(self, "Période invalide", str(error))
+            return
+        self._reload_device_periods()
+
+    def _end_device_period(self) -> None:
+        if self._opened_station is None:
+            return
+        self._playback.pause()
+        open_periods = [period for period in self._device_periods if period.is_open]
+        if not open_periods:
+            QMessageBox.information(
+                self, "Aucune période en cours", "Aucune période n'est en cours."
+            )
+            return
+        if len(open_periods) > 1:
+            self._open_device_periods()
+            return
+        period = open_periods[0]
+        end = self._displayed_time()
+        if not confirm_exported_change(
+            self,
+            self._device_period_service,
+            self._opened_station.database_path,
+            period,
+            "terminée",
+        ):
+            return
+        dialog = DevicePeriodEditorDialog(
+            self, period=period, end=end or datetime.now().astimezone()
+        )
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        try:
+            self._device_period_service.update(
+                self._opened_station.database_path, period.id, dialog.value()
+            )
+        except ValueError as error:
+            QMessageBox.warning(self, "Période invalide", str(error))
+            return
+        self._reload_device_periods()
+
+    def _open_device_periods(self) -> None:
+        if self._opened_station is None:
+            return
+        self._playback.pause()
+        dialog = DevicePeriodListDialog(
+            self._opened_station.database_path,
+            self._opened_station.station_id,
+            self._displayed_time(),
+            self,
+        )
+        dialog.exec()
+        if dialog.changed:
+            self._reload_device_periods()
+
     def _open_size_calibrations(
         self,
     ) -> None:
@@ -1802,6 +1924,9 @@ class MainWindow(QMainWindow):
         )
 
         dialog.exec()
+        # Tailles éventuellement recalculées après correction d'une relation.
+        if self._passage_dialog is not None and self._passage_dialog.isVisible():
+            self._passage_dialog.reload()
 
     def _import_sysipap(self) -> None:
         """Convertit des fichiers SNB de Sysipap en station lisible par le Reader."""
@@ -2526,6 +2651,22 @@ class MainWindow(QMainWindow):
         label.setEnabled(tracker.is_counting())
 
     @Slot()
+    def _export_to_stacomi(self) -> None:
+        if self._opened_station is None:
+            QMessageBox.information(self, "Aucune station", "Ouvrez d'abord une station.")
+            return
+        self._playback.pause()
+        operator = self._ensure_operator("L'opérateur est inscrit dans les opérations STACOMI.")
+        if operator is None:
+            return
+        StacomiExportDialog(
+            self._opened_station.database_path,
+            self._opened_station.station_id,
+            self._opened_station.station.name,
+            operator,
+            self,
+        ).exec()
+
     def _show_review_statistics(self) -> None:
         if self._opened_station is None:
             QMessageBox.information(self, "Aucune station", "Ouvrez d'abord une station.")

@@ -8,6 +8,7 @@ from ..database.repositories.passage_edit_repository import PassageEditRepositor
 from ..database.repositories.taxon_repository import TaxonRepository
 from ..domain.passage_edit import PassageEditValue
 from ..domain.taxon import Taxon
+from .stacomi_export_service import mark_passages_modified
 
 
 class PassageEditService:
@@ -52,6 +53,7 @@ class PassageEditService:
                     comment=value.comment,
                     now=datetime.now().astimezone(),
                 )
+                mark_passages_modified(connection, [passage_id])
         finally:
             connection.close()
 

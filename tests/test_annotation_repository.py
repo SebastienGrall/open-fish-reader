@@ -64,7 +64,7 @@ def test_fresh_database_contains_annotation_schema(connection: sqlite3.Connectio
     version = connection.execute(
         "SELECT database_schema_version FROM database_metadata WHERE id = 1"
     ).fetchone()[0]
-    assert version == DATABASE_SCHEMA_VERSION == 13
+    assert version == DATABASE_SCHEMA_VERSION == 16
 
     repository = AnnotationRepository(connection)
     # Listes livrées en v9, complétées en v13 (salissures), dans l'ordre d'affichage.

@@ -42,9 +42,15 @@ class SizeCalibrationDialog(QDialog):
         )
         description.setWordWrap(True)
         add_button = QPushButton("Ajouter une calibration…")
+        edit_button = QPushButton("Corriger la relation…")
+        edit_button.setToolTip(
+            "Corriger une erreur de saisie : les tailles des passages mesurés "
+            "avec cette relation sont recalculées."
+        )
         comment_button = QPushButton("Modifier le commentaire…")
         actions = QHBoxLayout()
         actions.addWidget(add_button)
+        actions.addWidget(edit_button)
         actions.addWidget(comment_button)
         actions.addStretch()
 
@@ -70,6 +76,7 @@ class SizeCalibrationDialog(QDialog):
         layout.addLayout(buttons)
 
         add_button.clicked.connect(self._add)
+        edit_button.clicked.connect(self._edit)
         comment_button.clicked.connect(self._edit_comment)
         self._reload()
 
@@ -91,6 +98,54 @@ class SizeCalibrationDialog(QDialog):
             QMessageBox.warning(self, "Calibration invalide", str(error))
             return
         self._reload()
+
+    def _edit(self) -> None:
+        item = self._selected()
+        if item is None:
+            QMessageBox.information(self, "Aucune calibration", "Sélectionnez une calibration.")
+            return
+        measured, exported = self.service.usage(self.database_path, item.id)
+        warning = (
+            "Ne corrigez une relation que pour une erreur de saisie. Si la caméra ou la vitre "
+            "a changé, ajoutez plutôt une nouvelle calibration (elle clôt la précédente)."
+        )
+        if measured:
+            warning += (
+                f"\n\n{measured} passage(s) ont été mesurés avec cette relation : leurs "
+                "tailles seront recalculées avec les nouveaux ratios."
+            )
+        if exported:
+            warning += (
+                f"\n\n⚠ {exported} de ces passages ont été importés dans la base STACOMI : "
+                "pensez à y reporter les nouvelles tailles (liste dans la fenêtre "
+                "Export STACOMI) ainsi que les coefficients du dispositif."
+            )
+        if (
+            QMessageBox.warning(
+                self,
+                "Corriger la relation taille / pixels",
+                warning + "\n\nContinuer ?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            != QMessageBox.StandardButton.Yes
+        ):
+            return
+        dialog = SizeCalibrationEditorDialog(self, item)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        try:
+            changed = self.service.update(self.database_path, item.id, dialog.value())
+        except ValueError as error:
+            QMessageBox.warning(self, "Calibration invalide", str(error))
+            return
+        self._reload()
+        if changed:
+            QMessageBox.information(
+                self,
+                "Relation corrigée",
+                f"{changed} taille(s) de passage recalculée(s).",
+            )
 
     def _edit_comment(self) -> None:
         item = self._selected()

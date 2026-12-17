@@ -5,6 +5,7 @@ from pathlib import Path
 
 from ..database.connection import open_database
 from ..database.repositories.passage_query_repository import PassageQueryRepository
+from .stacomi_export_service import mark_passages_deleted, passage_uuids
 
 
 class PassageQueryService:
@@ -25,7 +26,10 @@ class PassageQueryService:
         connection = open_database(database_path)
         try:
             with connection:
-                return PassageQueryRepository(connection).delete(passage_id)
+                uuids = passage_uuids(connection, [passage_id])
+                video_part_id = PassageQueryRepository(connection).delete(passage_id)
+                mark_passages_deleted(connection, uuids)
+                return video_part_id
         finally:
             connection.close()
 
@@ -41,7 +45,10 @@ class PassageQueryService:
 
         try:
             with connection:
-                return PassageQueryRepository(connection).delete_many(passage_ids)
+                uuids = passage_uuids(connection, passage_ids)
+                video_part_ids = PassageQueryRepository(connection).delete_many(passage_ids)
+                mark_passages_deleted(connection, uuids)
+                return video_part_ids
 
         finally:
             connection.close()
